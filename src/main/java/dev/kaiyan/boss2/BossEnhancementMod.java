@@ -22,7 +22,7 @@ public final class BossEnhancementMod {
     public static final String ENHANCED_TAG = "CataclysmEnhanced";
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    private BossEnhancementMod() {
+    public BossEnhancementMod() {
     }
 
     @Mod.EventBusSubscriber(modid = MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
