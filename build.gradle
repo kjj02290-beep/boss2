@@ -35,11 +35,14 @@ minecraft {
 
 repositories {
     maven { url = 'https://maven.minecraftforge.net/' }
+    maven { url = 'https://www.cursemaven.com' }
     mavenCentral()
 }
 
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    compileOnly fg.deobf('curse.maven:lionfish-api-1001614:8095554')
+    compileOnly fg.deobf('curse.maven:lendercataclysm-551586:8246047')
 }
 
 tasks.withType(JavaCompile).configureEach {
