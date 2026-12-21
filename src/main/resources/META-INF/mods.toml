@@ -1,0 +1,39 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="boss2"
+version="${file.jarVersion}"
+displayName="Cataclysm Boss Enhancement"
+description='''
+A server-side compatible foundation for cosmetic boss effects and animation lifecycle handling.
+'''
+
+[[dependencies.boss2]]
+modId="forge"
+mandatory=true
+versionRange="[47.4.29,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.boss2]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.boss2]]
+modId="cataclysm"
+mandatory=true
+versionRange="[3.31,)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.boss2]]
+modId="lionfishapi"
+mandatory=true
+versionRange="[3.0,)"
+ordering="AFTER"
+side="BOTH"
