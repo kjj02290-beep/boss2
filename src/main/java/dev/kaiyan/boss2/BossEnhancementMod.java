@@ -48,13 +48,8 @@ public final class BossEnhancementMod {
         public static void onLivingTick(LivingEvent.LivingTickEvent event) {
             LivingEntity entity = event.getEntity();
             if (!(entity.level() instanceof ServerLevel serverLevel)
-                    || !isEnhancedNetheriteMonstrosity(entity)) {
-                return;
-            }
-
-            // Detect the native Slam impact every tick; the aura below remains throttled.
-            SlamFlameJetPattern.tick(entity, serverLevel);
-            if (entity.tickCount % 5 != 0) {
+                    || !isEnhancedNetheriteMonstrosity(entity)
+                    || entity.tickCount % 5 != 0) {
                 return;
             }
 
