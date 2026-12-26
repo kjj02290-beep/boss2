@@ -81,8 +81,8 @@ public final class BossEnhancementEvents {
         GroundPillars(ServerLevel level, LivingEntity boss) {
             Vec3 forward = Vec3.directionFromRotation(0, boss.getYRot()).normalize();
             for (int i = 0; i < 5; i++) {
-                double angle = (RANDOM.nextDouble() - 0.5D) * Math.PI;
-                double distance = 3.0D + RANDOM.nextDouble() * 9.0D;
+                double angle = (RANDOM.nextDouble() - 0.5D) * (0.6D * Math.PI);
+                double distance = 4.0D + RANDOM.nextDouble() * 11.0D;
                 Vec3 direction = forward.yRot((float) angle);
                 points.add(boss.position().add(direction.scale(distance)));
             }
@@ -202,7 +202,7 @@ public final class BossEnhancementEvents {
             Constructor<?> constructor = jetClass.getConstructor(
                     Level.class, double.class, double.class, double.class,
                     float.class, int.class, float.class, LivingEntity.class);
-            BlockPos surface = findSurface(level, point.x, point.z, boss.getY());
+            BlockPos surface = findSurface(level, point.x, point.z, point.y);
             if (surface == null) return;
             float damage = (float) Math.max(4.0D, boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * 0.28D);
             Object instance = constructor.newInstance(level, point.x, surface.getY(), point.z,
@@ -252,12 +252,14 @@ public final class BossEnhancementEvents {
     private static ArmorStand spawnCrystal(ServerLevel level, LivingEntity boss, Entity bomb, BlockPos lavaPos) {
         ArmorStand crystal = EntityType.ARMOR_STAND.create(level);
         if (crystal == null) return null;
-        crystal.moveTo(lavaPos.getX() + 0.5D, lavaPos.getY() + 1.15D, lavaPos.getZ() + 0.5D,
+        crystal.moveTo(lavaPos.getX() + 0.5D, lavaPos.getY() + 0.05D, lavaPos.getZ() + 0.5D,
                 boss.getRandom().nextFloat() * 360.0F, 0.0F);
         crystal.setInvisible(true);
         crystal.setNoGravity(true);
         crystal.setNoBasePlate(true);
         crystal.setShowArms(false);
+        crystal.setBoundingBox(new AABB(crystal.getX() - 0.4D, crystal.getY() + 1.15D, crystal.getZ() - 0.4D,
+                crystal.getX() + 0.4D, crystal.getY() + 1.95D, crystal.getZ() + 0.4D));
         crystal.setCustomName(net.minecraft.network.chat.Component.literal("용암 결정체"));
         crystal.setCustomNameVisible(false);
         crystal.setGlowingTag(true);
@@ -288,6 +290,8 @@ public final class BossEnhancementEvents {
         double x = crystal.getX();
         double y = crystal.getY();
         double z = crystal.getZ();
+        crystal.setBoundingBox(new AABB(x - 0.4D, y + 1.15D, z - 0.4D,
+                x + 0.4D, y + 1.95D, z + 0.4D));
         if (crystal.tickCount % 5 == 0) {
             level.sendParticles(ParticleTypes.FLAME, x, y + 0.4D, z, 3, 0.16D, 0.18D, 0.16D, 0.002D);
         }
