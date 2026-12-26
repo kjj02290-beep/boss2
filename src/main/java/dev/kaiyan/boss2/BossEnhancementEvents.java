@@ -60,7 +60,7 @@ public final class BossEnhancementEvents {
 
     private static final Map<UUID, SlamWave> SLAM_WAVES = new ConcurrentHashMap<>();
     private static final Map<UUID, GroundPillars> GROUND_PILLARS = new ConcurrentHashMap<>();
-    private static final Map<UUID, Method> METHODS = new ConcurrentHashMap<>();
+    private static final Map<String, Method> METHODS = new ConcurrentHashMap<>();
     private static volatile Field attackTicksField;
 
     private BossEnhancementEvents() {}
