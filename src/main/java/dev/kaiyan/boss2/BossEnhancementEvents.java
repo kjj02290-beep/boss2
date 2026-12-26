@@ -17,8 +17,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
@@ -33,6 +31,8 @@ import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import com.mojang.logging.LogUtils;
+import org.slf4j.Logger;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -46,6 +46,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Mod.EventBusSubscriber(modid = BossEnhancementMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class BossEnhancementEvents {
+    private static final Logger LOGGER = LogUtils.getLogger();
     private static final String BOSS_ID = "cataclysm:netherite_monstrosity";
     private static final String LAVA_BOMB_ID = "cataclysm:lava_bomb";
     private static final String FLARE_BOMB_ID = "cataclysm:flare_bomb";
@@ -209,7 +210,7 @@ public final class BossEnhancementEvents {
             if (instance instanceof Entity jet) level.addFreshEntity(jet);
         } catch (ReflectiveOperationException error) {
             if (boss.tickCount % 100 == 0) {
-                BossEnhancementMod.LOGGER.warn("[Boss2] Could not create Cataclysm flame jet.", error);
+                LOGGER.warn("[Boss2] Could not create Cataclysm flame jet.", error);
             }
         }
     }
