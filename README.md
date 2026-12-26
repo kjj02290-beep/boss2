@@ -1,30 +1,34 @@
 # Cataclysm Boss Enhancement
 
-Fresh Forge project for Minecraft 1.20.1 / Forge 47.4.29.
+Minecraft 1.20.1 / Forge 47.4.29 mod for L_Ender's Cataclysm 3.31.
 
 ## Compatibility
 - Minecraft: 1.20.1
 - Forge: 47.4.29
 - L_Ender's Cataclysm: 3.31
-- Lionfish API: 3.0+
+- Java: 17
 
-## Tagged boss detection
-Only a Netherite Monstrosity carrying the entity scoreboard tag `CataclysmEnhanced` is recognized by this mod. Ordinary Netherite Monstrosities are ignored.
-
-Use this summon command:
+## Enable only for tagged Netherite Monstrosity
+The mod only affects a Netherite Monstrosity carrying the standard entity scoreboard tag `CataclysmEnhanced`.
 
 ```mcfunction
 /summon cataclysm:netherite_monstrosity ~ ~1 ~ {Tags:["CataclysmEnhanced"]}
 ```
 
-The previous custom root NBT field `{CataclysmEnhanced:1b}` is not the tag mechanism used by this version. The standard entity `Tags` list is used instead.
+Ordinary Netherite Monstrosities are ignored.
 
-Recognition is currently logged on the server. This build does not yet add boss attacks or combat behavior.
+## Existing attack enhancements
 
-## Project approach
-This repository is a clean implementation. The previous `boss` repository is a reference only and remains unchanged.
+The implementation observes Cataclysm's existing attack state and attack tick. It does not replace the original boss AI or force a new attack animation.
 
-The implementation scope is limited to tag detection and non-combat visuals, particle/aura presentation, and animation playback/transition/cleanup where these can be isolated safely. Combat attacks, damage, projectiles, movement, stun, and cooldown behavior are not part of this implementation.
+- Slam (state 3): after the original impact, a cross-shaped Flame Jet wave expands outward, followed by a diagonal wave.
+- Shoulder charge (state 8): leaves fixed Flame Jet pillars along the charge route in a symmetric row.
+- Ground stomp (state 9): selects five fixed locations and repeatedly creates Flame Jets there for 15 seconds.
+- Flare shot (state 10): a direct hit from the existing Flare Bomb applies Cataclysm's Blazing Brand effect.
+- Lava absorption (state 7): at the absorption pulse, grants Resistance III and a blue aura for 30 seconds.
+- Lava spit (state 6): when an existing Lava Bomb has placed its lava, an attackable red crystal target is placed above it. The target has 200 HP; destroying it removes its linked lava. Remaining targets and lava are removed when the tagged boss dies or leaves the level.
+
+The crystal uses a hidden vanilla Armor Stand as its hitbox and a Cataclysm lava-power-cell item as its visible head item, so the feature does not register a new entity type or require a custom renderer.
 
 ## Build
-The GitHub Actions workflow builds with Java 17 and Gradle 8.8.
+GitHub Actions builds with Java 17 and Gradle 8.8. The output JAR is published as a workflow artifact.
