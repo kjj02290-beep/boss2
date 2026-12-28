@@ -554,18 +554,29 @@ public final class BossEnhancementMod {
                 Class<?> waveClass = Class.forName(SCYLLA_WAVE);
                 Constructor<?> constructor = waveClass.getConstructor(
                         Level.class, LivingEntity.class, int.class, float.class);
-                double facing = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()))
-                        + Math.PI / 2.0D;
+
+                // Mirror Cataclysm's native SummonWave placement: all waves begin at
+                // one shared point in front of Scylla. Only their headings are spread.
+                // The previous perimeter placement caused the large 1.7 x 2.0 wave
+                // hitboxes to overlap the boss and nearby terrain at spawn time.
+                float bodyYaw = getFloat(readField(boss, "yBodyRot"), boss.getYRot());
+                double facing = Math.toRadians(bodyYaw) + Math.PI / 2.0D;
+                double spawnX = boss.getX() + Math.cos(facing) * 2.4D;
+                double spawnY = boss.getY();
+                double spawnZ = boss.getZ() + Math.sin(facing) * 2.4D;
+                double angleStep = 360.0D / count;
+                double firstAngleOffset = (count - 1) / 2.0D * angleStep;
 
                 for (int i = 0; i < count; i++) {
-                    double angle = facing + Math.PI * 2.0D * i / count;
-                    double dx = Math.cos(angle);
-                    double dz = Math.sin(angle);
-                    double spawnX = boss.getX() + dx * 2.4D;
-                    double spawnZ = boss.getZ() + dz * 2.4D;
+                    // Same orientation math as Scylla_Entity.SummonWave, but 20
+                    // evenly spaced headings cover the full 360-degree circle.
+                    double angle = bodyYaw - firstAngleOffset + i * angleStep;
+                    double rad = Math.toRadians(angle);
+                    double dx = -Math.sin(rad);
+                    double dz = Math.cos(rad);
 
                     Entity wave = (Entity) constructor.newInstance(level, boss, 80, 9.0F);
-                    invoke(wave, "setPos", spawnX, boss.getY(), spawnZ);
+                    invoke(wave, "setPos", spawnX, spawnY, spawnZ);
                     invoke(wave, "setState", 1);
                     invoke(wave, "setYRot",
                             (float) -(Math.atan2(dx, dz) * (180.0D / Math.PI)));
