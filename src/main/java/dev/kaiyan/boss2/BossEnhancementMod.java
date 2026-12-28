@@ -4,7 +4,6 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LightningBolt;
@@ -12,10 +11,13 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -50,20 +52,18 @@ public final class BossEnhancementMod {
             "com.github.L_Ender.cataclysm.entity.projectile.Water_Spear_Entity";
     private static final String SCYLLA_LIGHTNING_SPEAR =
             "com.github.L_Ender.cataclysm.entity.projectile.Lightning_Spear_Entity";
-    private static final String MALEDICTUS_ARROW =
-            "com.github.L_Ender.cataclysm.entity.projectile.Phantom_Arrow_Entity";
-
     private static final Logger LOGGER = LogUtils.getLogger();
+    // Cataclysm's Maledictus uses a green-teal tone for its native roar effects (26, 158, 130).
     private static final DustParticleOptions RAGE_DUST =
-            new DustParticleOptions(new Vector3f(0.98F, 0.015F, 0.025F), 1.35F);
+            new DustParticleOptions(new Vector3f(26.0F / 255.0F, 158.0F / 255.0F, 130.0F / 255.0F), 1.45F);
 
     private static final Map<String, Double> CONFIG_CACHE = new HashMap<>();
     private static final Set<String> REPORTED_REFLECTION_ERRORS = new HashSet<>();
 
     private static final Map<UUID, Deque<HalberdLine>> HALBERD_LINES = new HashMap<>();
     private static final Map<UUID, String> LAST_MELEE_TRIGGER = new HashMap<>();
-    private static final Map<UUID, String> LAST_BOW_TRIGGER = new HashMap<>();
-    private static final Map<UUID, List<BowVolley>> BOW_VOLLEYS = new HashMap<>();
+    private static final Map<UUID, Boolean> MALEDICTUS_FULL_STACK_ULTIMATE = new HashMap<>();
+    private static final Set<UUID> MALEDICTUS_ULTIMATE_HEALED = new HashSet<>();
     private static final Map<UUID, Long> LAST_SCYLLA_FAN_TRIGGER = new HashMap<>();
     private static final Map<UUID, Deque<ScyllaLightningFan>> SCYLLA_FAN_QUEUES = new HashMap<>();
     private static final Map<UUID, GrabSequence> GRAB_SEQUENCES = new HashMap<>();
@@ -87,6 +87,39 @@ public final class BossEnhancementMod {
                 runMaledictus(level, entity);
             } else if (isEnhanced(entity, SCYLLA_ID)) {
                 runScylla(level, entity);
+            }
+        }
+
+        @SubscribeEvent
+        public static void onLivingDamage(LivingDamageEvent event) {
+            Entity attacker = event.getSource().getEntity();
+            Entity direct = event.getSource().getDirectEntity();
+            if (attacker == null && direct instanceof Projectile projectile) {
+                attacker = projectile.getOwner();
+            }
+            if (!isEnhanced(attacker, MALEDICTUS_ID)
+                    || !(attacker instanceof LivingEntity boss)
+                    || getInt(invoke(boss, "getRageMeter"), 0) < 5) {
+                return;
+            }
+            applyBlazingBrand(event.getEntity());
+        }
+
+        private static void applyBlazingBrand(LivingEntity target) {
+            try {
+                Class<?> modEffect = Class.forName("com.github.L_Ender.cataclysm.init.ModEffect");
+                Field effectField = modEffect.getField("EFFECTBLAZING_BRAND");
+                Object registryObject = effectField.get(null);
+                Object effectValue = invoke(registryObject, "get");
+                if (!(effectValue instanceof MobEffect effect)) {
+                    return;
+                }
+
+                MobEffectInstance current = target.getEffect(effect);
+                int amplifier = current == null ? 0 : Math.min(255, current.getAmplifier() + 1);
+                target.addEffect(new MobEffectInstance(effect, 100, amplifier, false, true, true));
+            } catch (Throwable throwable) {
+                reportReflectionError("Apply Maledictus Blazing Brand", throwable);
             }
         }
 
@@ -121,15 +154,10 @@ public final class BossEnhancementMod {
                 return;
             }
 
-            // Cataclysm applies 20% per stack to direct Maledictus attacks,
-            // 10% to phantom halberds, and 5% to phantom arrows.
+            // Normalize Cataclysm's native rage scaling to the requested 30% per stack.
             String directName = direct == null ? "" : direct.getClass().getSimpleName();
-            double existingPerStack = 0.20D;
-            if (directName.equals("Phantom_Halberd_Entity")) {
-                existingPerStack = 0.10D;
-            } else if (directName.equals("Phantom_Arrow_Entity")) {
-                existingPerStack = 0.05D;
-            }
+            double existingPerStack = directName.equals("Phantom_Halberd_Entity") ? 0.10D
+                    : directName.equals("Phantom_Arrow_Entity") ? 0.05D : 0.20D;
 
             double existingMultiplier = 1.0D + existingPerStack * stacks;
             double requestedMultiplier = 1.0D + 0.30D * stacks;
@@ -140,9 +168,24 @@ public final class BossEnhancementMod {
             int state = getInt(invoke(boss, "getAttackState"), 0);
             int attackTick = getInt(readField(boss, "attackTicks"), 0);
             long gameTime = level.getGameTime();
+            UUID bossId = boss.getUUID();
 
-            if (getInt(invoke(boss, "getRageMeter"), 0) >= 5 && boss.tickCount % 2 == 0) {
+            int rageStacks = Math.max(0, Math.min(5, getInt(invoke(boss, "getRageMeter"), 0)));
+            if (rageStacks >= 5 && boss.tickCount % 2 == 0) {
                 drawRageAura(level, boss);
+            }
+
+            // State 7 is Cataclysm's existing Mass Effect ultimate. Latch the
+            // full-stack condition when it begins because the native attack resets rage at tick 34.
+            if (state == 7) {
+                MALEDICTUS_FULL_STACK_ULTIMATE.putIfAbsent(bossId, rageStacks >= 5);
+                if (attackTick == 34 && MALEDICTUS_FULL_STACK_ULTIMATE.getOrDefault(bossId, false)
+                        && MALEDICTUS_ULTIMATE_HEALED.add(bossId)) {
+                    boss.heal(boss.getMaxHealth() * 0.30F);
+                }
+            } else {
+                MALEDICTUS_FULL_STACK_ULTIMATE.remove(bossId);
+                MALEDICTUS_ULTIMATE_HEALED.remove(bossId);
             }
 
             String meleeKey = (boss.tickCount - attackTick) + ":" + state + ":" + attackTick;
@@ -152,19 +195,6 @@ public final class BossEnhancementMod {
                 enqueueHalberdLine(boss, gameTime);
             }
             processHalberdLines(boss, gameTime);
-
-            String bowKey = (boss.tickCount - attackTick) + ":" + state;
-            if (((state == 2 && attackTick >= 29 && attackTick <= 30)
-                    || (state == 3 && attackTick >= 50 && attackTick <= 51))
-                    && !bowKey.equals(LAST_BOW_TRIGGER.get(boss.getUUID()))) {
-                LAST_BOW_TRIGGER.put(boss.getUUID(), bowKey);
-                LivingEntity target = getTarget(boss);
-                if (target instanceof Player) {
-                    List<BowVolley> schedules = BOW_VOLLEYS.computeIfAbsent(boss.getUUID(), ignored -> new ArrayList<>());
-                    schedules.add(new BowVolley(target.getUUID(), state == 3, gameTime + 30L, 2));
-                }
-            }
-            processBowVolleys(level, boss, gameTime);
 
             handleGrabSequence(level, boss, state, attackTick);
         }
@@ -223,72 +253,6 @@ public final class BossEnhancementMod {
 
             if (lines.isEmpty()) {
                 HALBERD_LINES.remove(boss.getUUID());
-            }
-        }
-
-        private static void processBowVolleys(ServerLevel level, LivingEntity boss, long gameTime) {
-            List<BowVolley> schedules = BOW_VOLLEYS.get(boss.getUUID());
-            if (schedules == null || schedules.isEmpty()) {
-                return;
-            }
-
-            Iterator<BowVolley> iterator = schedules.iterator();
-            while (iterator.hasNext()) {
-                BowVolley volley = iterator.next();
-                if (gameTime < volley.nextAt) {
-                    continue;
-                }
-
-                Entity found = level.getEntity(volley.target);
-                if (found instanceof Player target && target.isAlive()) {
-                    spawnMaledictusArrowVolley(level, boss, target, volley.airborne);
-                }
-
-                volley.remaining--;
-                volley.nextAt += 30L; // 1.5 seconds between volleys
-                if (volley.remaining <= 0) {
-                    iterator.remove();
-                }
-            }
-
-            if (schedules.isEmpty()) {
-                BOW_VOLLEYS.remove(boss.getUUID());
-            }
-        }
-
-        private static void spawnMaledictusArrowVolley(ServerLevel level, LivingEntity boss,
-                                                        LivingEntity target, boolean airborne) {
-            try {
-                Class<?> arrowClass = Class.forName(MALEDICTUS_ARROW);
-                Constructor<?> constructor = arrowClass.getConstructor(
-                        Level.class, LivingEntity.class, LivingEntity.class);
-
-                double baseDamage = configNumber("Maledictus", "PhantomArrowDamage",
-                        boss.getAttributeValue(Attributes.ATTACK_DAMAGE));
-                int rage = Math.max(0, Math.min(5, getInt(invoke(boss, "getRageMeter"), 0)));
-                float damage = (float) (baseDamage + baseDamage * rage * 0.05D);
-                double offset = Math.toRadians(airborne ? 9.0D : 6.0D);
-                double velocity = airborne ? 1.5D : 1.8D;
-
-                double dx = target.getX() - boss.getX();
-                double dy = target.getY(0.3333333333333333D) - boss.getY();
-                double dz = target.getZ() - boss.getZ();
-
-                for (int i = 0; i < 4; i++) {
-                    double angle = (i - 1.5D) * offset;
-                    double x = dx * Math.cos(angle) + dz * Math.sin(angle);
-                    double z = -dx * Math.sin(angle) + dz * Math.cos(angle);
-                    double horizontal = Math.sqrt(x * x + z * z);
-
-                    Entity arrow = (Entity) constructor.newInstance(level, boss, target);
-                    invoke(arrow, "setBaseDamage", (double) damage);
-                    invoke(arrow, "shoot", x, dy + horizontal * 0.15D, z, (float) velocity, 1.0F);
-                    boss.playSound(SoundEvents.CROSSBOW_SHOOT, 1.0F,
-                            1.0F / (boss.getRandom().nextFloat() * 0.4F + 0.8F));
-                    level.addFreshEntity(arrow);
-                }
-            } catch (Throwable throwable) {
-                reportReflectionError("Maledictus repeating bow volley", throwable);
             }
         }
 
@@ -430,20 +394,25 @@ public final class BossEnhancementMod {
         }
 
         private static void drawRageAura(ServerLevel level, LivingEntity boss) {
-            double radius = Math.max(1.05D, boss.getBbWidth() * 0.72D);
-            double verticalRadius = Math.max(1.0D, boss.getBbHeight() * 0.62D);
-            double centerY = boss.getY() + boss.getBbHeight() * 0.52D;
-            double spin = boss.tickCount * 0.045D;
+            // Server-side wing anchors: the model's wings extend to both sides of
+            // the upper back. These moving points follow the boss's body rotation.
+            double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
+            double sideX = Math.cos(yaw);
+            double sideZ = Math.sin(yaw);
+            double forwardX = -Math.sin(yaw);
+            double forwardZ = Math.cos(yaw);
+            double baseY = boss.getY() + boss.getBbHeight() * 0.70D;
+            double pulse = Math.sin(boss.tickCount * 0.18D) * 0.16D;
 
-            // Two rotating vertical circles, crossing each other like an X.
-            for (int ring = 0; ring < 2; ring++) {
-                double yaw = spin + ring * (Math.PI / 2.0D);
-                for (int i = 0; i < 32; i++) {
-                    double angle = (Math.PI * 2.0D * i) / 32.0D;
-                    double along = Math.cos(angle) * radius;
-                    double x = boss.getX() + along * Math.cos(yaw);
-                    double z = boss.getZ() + along * Math.sin(yaw);
-                    double y = centerY + Math.sin(angle) * verticalRadius;
+            for (int side : new int[]{-1, 1}) {
+                for (int i = 0; i < 9; i++) {
+                    double progress = i / 8.0D;
+                    double distance = 0.55D + progress * 4.45D;
+                    double featherArc = Math.sin(progress * Math.PI) * 0.62D;
+                    double flutter = Math.sin(boss.tickCount * 0.20D + i * 0.58D + side) * 0.18D;
+                    double x = boss.getX() + sideX * distance * side - forwardX * 0.18D;
+                    double z = boss.getZ() + sideZ * distance * side - forwardZ * 0.18D;
+                    double y = baseY + featherArc + pulse + flutter;
                     level.sendParticles(RAGE_DUST, x, y, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
                 }
             }
@@ -868,20 +837,6 @@ public final class BossEnhancementMod {
             this.originZ = originZ;
             this.yaw = yaw;
             this.nextSpawnAt = gameTime;
-        }
-    }
-
-    private static final class BowVolley {
-        private final UUID target;
-        private final boolean airborne;
-        private long nextAt;
-        private int remaining;
-
-        private BowVolley(UUID target, boolean airborne, long nextAt, int remaining) {
-            this.target = target;
-            this.airborne = airborne;
-            this.nextAt = nextAt;
-            this.remaining = remaining;
         }
     }
 
