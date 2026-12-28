@@ -282,7 +282,7 @@ public final class BossEnhancementMod {
                     double horizontal = Math.sqrt(x * x + z * z);
 
                     Entity arrow = (Entity) constructor.newInstance(level, boss, target);
-                    invoke(arrow, "setBaseDamage", damage);
+                    invoke(arrow, "setBaseDamage", (double) damage);
                     invoke(arrow, "shoot", x, dy + horizontal * 0.15D, z, (float) velocity, 1.0F);
                     boss.playSound(SoundEvents.CROSSBOW_SHOOT, 1.0F,
                             1.0F / (boss.getRandom().nextFloat() * 0.4F + 0.8F));
@@ -492,19 +492,19 @@ public final class BossEnhancementMod {
             // The vanilla Cataclysm goal launches the center anchor.
             // These two additional anchors are fixed to the same launch-time target position.
             spawnScyllaAnchor(level, boss, dx * Math.cos(fanAngle) - dz * Math.sin(fanAngle),
-                    verticalAim, dx * Math.sin(fanAngle) + dz * Math.cos(fanAngle), false);
+                    verticalAim, dx * Math.sin(fanAngle) + dz * Math.cos(fanAngle), false, false);
             spawnScyllaAnchor(level, boss, dx * Math.cos(-fanAngle) - dz * Math.sin(-fanAngle),
-                    verticalAim, dx * Math.sin(-fanAngle) + dz * Math.cos(-fanAngle), false);
+                    verticalAim, dx * Math.sin(-fanAngle) + dz * Math.cos(-fanAngle), false, false);
         }
 
-        private static void spawnScyllaAnchor(ServerLevel level, LivingEntity boss,
-                                               double dx, double dy, double dz, boolean hookMode) {
+        private static Entity spawnScyllaAnchor(ServerLevel level, LivingEntity boss,
+                                               double dx, double dy, double dz, boolean hookMode, boolean registerAsBossAnchor) {
             try {
                 Class<?> anchorClass = Class.forName(SCYLLA_ANCHOR);
                 Constructor<?> constructor = anchorClass.getConstructor(Level.class, LivingEntity.class);
                 Entity anchor = (Entity) constructor.newInstance(level, boss);
                 invoke(anchor, "setBaseDamage",
-                        (float) configNumber("Scylla", "AnchorDamage",
+                        configNumber("Scylla", "AnchorDamage",
                                 boss.getAttributeValue(Attributes.ATTACK_DAMAGE)));
                 invoke(anchor, "setPhase", getInt(invoke(boss, "isPhase"), 0));
                 invoke(anchor, "setControllerUUID", boss.getUUID());
@@ -512,10 +512,15 @@ public final class BossEnhancementMod {
                     invoke(anchor, "setHookMode", true);
                 }
                 invoke(anchor, "shoot", dx, dy, dz, 2.0F, 0.0F);
+                if (registerAsBossAnchor) {
+                    invoke(boss, "setAnchorUUID", anchor.getUUID());
+                }
                 level.addFreshEntity(anchor);
+                return anchor;
             } catch (Throwable throwable) {
                 reportReflectionError("Scylla anchor", throwable);
             }
+            return null;
         }
 
         private static void spawnRandomScyllaSpears(ServerLevel level, LivingEntity boss,
@@ -650,9 +655,8 @@ public final class BossEnhancementMod {
                     double dy = selected.getY(0.3333333333333333D) - boss.getEyeY();
                     double dz = selected.getZ() - boss.getZ();
                     double horizontal = Math.sqrt(dx * dx + dz * dz);
-                    spawnScyllaAnchor(level, boss, dx, dy + horizontal * 0.20D,
-                            dz, true);
-                    Entity anchor = (Entity) invoke(boss, "getAnchor");
+                    Entity anchor = spawnScyllaAnchor(level, boss, dx, dy + horizontal * 0.20D,
+                            dz, true, true);
                     if (anchor != null) {
                         session.anchorLaunched = true;
                     }
@@ -693,8 +697,12 @@ public final class BossEnhancementMod {
         }
     }
 
-    private static LivingEntity getTarget(Mob mob) {
-        return mob.getTarget();
+    private static LivingEntity getTarget(LivingEntity entity) {
+        if (entity instanceof Mob mob) {
+            return mob.getTarget();
+        }
+        Object target = invoke(entity, "getTarget");
+        return target instanceof LivingEntity living ? living : null;
     }
 
     private static void setTarget(Mob mob, LivingEntity target) {
