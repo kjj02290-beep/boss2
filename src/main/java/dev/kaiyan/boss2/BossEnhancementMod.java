@@ -65,6 +65,7 @@ public final class BossEnhancementMod {
     private static final Map<UUID, String> LAST_BOW_TRIGGER = new HashMap<>();
     private static final Map<UUID, List<BowVolley>> BOW_VOLLEYS = new HashMap<>();
     private static final Map<UUID, Long> LAST_SCYLLA_FAN_TRIGGER = new HashMap<>();
+    private static final Map<UUID, Deque<ScyllaLightningFan>> SCYLLA_FAN_QUEUES = new HashMap<>();
     private static final Map<UUID, GrabSequence> GRAB_SEQUENCES = new HashMap<>();
 
     public BossEnhancementMod() {
@@ -459,6 +460,9 @@ public final class BossEnhancementMod {
             // cooldown before starting state 8; force it to stay disabled.
             setIntField(boss, "wave_cooldown", 1_000_000);
 
+            // Continue any queued fan-lightning sequence, one distance ring at a time.
+            processScyllaFanLightning(boss, gameTime);
+
             // Clear any waves left by an earlier attack and cancel state 8 before
             // Scylla processes its native wave attack frames.
             discardScyllaWaves(level, boss);
@@ -493,7 +497,7 @@ public final class BossEnhancementMod {
                     && isScyllaBasicAttackFrame(state, attackTick)
                     && LAST_SCYLLA_FAN_TRIGGER.getOrDefault(boss.getUUID(), Long.MIN_VALUE) != gameTime) {
                 LAST_SCYLLA_FAN_TRIGGER.put(boss.getUUID(), gameTime);
-                spawnScyllaFanLightning(boss);
+                enqueueScyllaFanLightning(boss, gameTime);
             }
 
         }
@@ -510,27 +514,52 @@ public final class BossEnhancementMod {
             };
         }
 
-        private static void spawnScyllaFanLightning(LivingEntity boss) {
+        private static void enqueueScyllaFanLightning(LivingEntity boss, long gameTime) {
             double forwardAngle = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()))
                     + Math.PI / 2.0D;
             double minY = boss.getY() - 2.0D;
             double maxY = boss.getY() + 5.0D;
-            double spread = Math.toRadians(70.0D);
 
-            // Three forward-facing branches: left 70 degrees, straight ahead,
-            // and right 70 degrees. Each branch extends six blocks from Scylla.
+            SCYLLA_FAN_QUEUES.computeIfAbsent(boss.getUUID(), ignored -> new ArrayDeque<>())
+                    .addLast(new ScyllaLightningFan(
+                            boss.getX(), boss.getZ(), minY, maxY, forwardAngle, gameTime));
+        }
+
+        private static void processScyllaFanLightning(LivingEntity boss, long gameTime) {
+            Deque<ScyllaLightningFan> queue = SCYLLA_FAN_QUEUES.get(boss.getUUID());
+            if (queue == null || queue.isEmpty()) {
+                return;
+            }
+
+            ScyllaLightningFan fan = queue.peekFirst();
+            if (gameTime < fan.nextSpawnAt) {
+                return;
+            }
+
+            double spread = Math.toRadians(70.0D);
+            double d = fan.nextDistance;
+
+            // Spawn the three directions at the same radius, starting at one block
+            // and moving outward by one block every four ticks (0.2 seconds).
             for (int branch = -1; branch <= 1; branch++) {
-                double angle = forwardAngle + branch * spread;
+                double angle = fan.forwardAngle + branch * spread;
                 double dirX = Math.cos(angle);
                 double dirZ = Math.sin(angle);
+                invoke(boss, "spawnLightning",
+                        fan.originX + dirX * d,
+                        fan.originZ + dirZ * d,
+                        fan.minY, fan.maxY, (float) angle, 0, 2.0F);
+            }
 
-                for (int distance = 1; distance <= 6; distance++) {
-                    double d = distance;
-                    invoke(boss, "spawnLightning",
-                            boss.getX() + dirX * d,
-                            boss.getZ() + dirZ * d,
-                            minY, maxY, (float) angle, 0, 2.0F);
-                }
+            fan.nextDistance++;
+            if (fan.nextDistance > 6) {
+                queue.removeFirst();
+            } else {
+                fan.nextSpawnAt = gameTime + 4L;
+            }
+
+            if (queue.isEmpty()) {
+                SCYLLA_FAN_QUEUES.remove(boss.getUUID());
             }
         }
 
@@ -852,6 +881,26 @@ public final class BossEnhancementMod {
             this.airborne = airborne;
             this.nextAt = nextAt;
             this.remaining = remaining;
+        }
+    }
+
+    private static final class ScyllaLightningFan {
+        private final double originX;
+        private final double originZ;
+        private final double minY;
+        private final double maxY;
+        private final double forwardAngle;
+        private int nextDistance = 1;
+        private long nextSpawnAt;
+
+        private ScyllaLightningFan(double originX, double originZ, double minY, double maxY,
+                                   double forwardAngle, long nextSpawnAt) {
+            this.originX = originX;
+            this.originZ = originZ;
+            this.minY = minY;
+            this.maxY = maxY;
+            this.forwardAngle = forwardAngle;
+            this.nextSpawnAt = nextSpawnAt;
         }
     }
 
