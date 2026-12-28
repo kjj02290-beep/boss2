@@ -94,6 +94,9 @@ public final class BossEnhancementMod {
         public static void onLivingDamage(LivingDamageEvent event) {
             Entity attacker = event.getSource().getEntity();
             Entity direct = event.getSource().getDirectEntity();
+            if (attacker instanceof Projectile projectile && projectile.getOwner() != null) {
+                attacker = projectile.getOwner();
+            }
             if (attacker == null && direct instanceof Projectile projectile) {
                 attacker = projectile.getOwner();
             }
