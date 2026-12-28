@@ -469,7 +469,8 @@ public final class BossEnhancementMod {
             if (state == 9 && attackTick == 115) {
                 strikeNearbyPlayers(level, boss, 20.0D);
             }
-            if (state == 18 && attackTick == 39) {
+            if (state == 25 && attackTick == 60) {
+                // The two original lightning impacts occur at ticks 21 and 104.
                 spawnRadialWaterSpears(level, boss, 20);
             }
 
@@ -672,7 +673,7 @@ public final class BossEnhancementMod {
                 }
             }
 
-            if (state == 17 && attackTick >= 43) {
+            if (state == 17 && attackTick >= 23) {
                 session.completed++;
                 if (session.completed < 3) {
                     session.manualCycle = true;
@@ -723,21 +724,20 @@ public final class BossEnhancementMod {
         double result = fallback;
         try {
             Class<?> configClass = Class.forName("com.github.L_Ender.cataclysm.config.CMCommonConfig");
-            Field groupField = findField(configClass, group);
-            if (groupField != null) {
-                groupField.setAccessible(true);
-                Object groupObject = groupField.get(null);
-                if (groupObject != null) {
-                    Field valueField = findField(groupObject.getClass(), key);
-                    if (valueField != null) {
-                        valueField.setAccessible(true);
-                        Object configValue = valueField.get(groupObject);
-                        Object value = invoke(configValue, "get");
-                        if (value instanceof Number number) {
-                            result = number.doubleValue();
-                        } else if (configValue instanceof Number number) {
-                            result = number.doubleValue();
-                        }
+            Class<?> groupClass = null;
+            for (Class<?> nested : configClass.getDeclaredClasses()) {
+                if (nested.getSimpleName().equals(group)) {
+                    groupClass = nested;
+                    break;
+                }
+            }
+            if (groupClass != null) {
+                Field valueField = findField(groupClass, key);
+                if (valueField != null) {
+                    valueField.setAccessible(true);
+                    Object value = valueField.get(null);
+                    if (value instanceof Number number) {
+                        result = number.doubleValue();
                     }
                 }
             }
