@@ -454,6 +454,7 @@ public final class BossEnhancementMod {
         private static void runScylla(ServerLevel level, LivingEntity boss) {
             int state = getInt(invoke(boss, "getAttackState"), 0);
             int attackTick = getInt(readField(boss, "attackTicks"), 0);
+            long gameTime = level.getGameTime();
 
             // Disable Scylla's wave attack entirely. Its native AI goal checks this
             // cooldown before starting state 8; force it to stay disabled.
