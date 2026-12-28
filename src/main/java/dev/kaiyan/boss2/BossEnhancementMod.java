@@ -498,6 +498,7 @@ public final class BossEnhancementMod {
                     && LAST_SCYLLA_FAN_TRIGGER.getOrDefault(boss.getUUID(), Long.MIN_VALUE) != gameTime) {
                 LAST_SCYLLA_FAN_TRIGGER.put(boss.getUUID(), gameTime);
                 enqueueScyllaFanLightning(boss, gameTime);
+                processScyllaFanLightning(boss, gameTime);
             }
 
         }
