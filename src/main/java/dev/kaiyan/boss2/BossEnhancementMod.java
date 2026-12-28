@@ -578,7 +578,7 @@ public final class BossEnhancementMod {
         }
 
         private static void discardNativeScyllaWaves(ServerLevel level, LivingEntity boss) {
-            List<Entity> waves = level.getEntities(Entity.class,
+            List<Entity> waves = level.getEntitiesOfClass(Entity.class,
                     boss.getBoundingBox().inflate(48.0D),
                     entity -> entity.getClass().getName().equals(SCYLLA_WAVE)
                             && !entity.getTags().contains("boss2_scylla_radial_wave")
@@ -586,6 +586,13 @@ public final class BossEnhancementMod {
                             ? owner.getUUID() : null));
             for (Entity wave : waves) {
                 wave.discard();
+            }
+        }
+
+        private static void discardCurrentScyllaAnchor(LivingEntity boss) {
+            Entity anchor = (Entity) invoke(boss, "getAnchor");
+            if (anchor != null && anchor.getClass().getName().equals(SCYLLA_ANCHOR)) {
+                anchor.discard();
             }
         }
 
@@ -725,6 +732,7 @@ public final class BossEnhancementMod {
 
             Player selected = playerById(level, session.target);
             if (selected == null) {
+                discardCurrentScyllaAnchor(boss);
                 SCYLLA_LEAPS.remove(id);
                 invoke(boss, "setFlying", false);
                 invoke(boss, "setAttackState", 0);
@@ -756,13 +764,19 @@ public final class BossEnhancementMod {
                     invoke(boss, "setFlying", true);
                     invoke(boss, "setDeltaMovement", Vec3.ZERO);
                 }
-                if (attackTick == 47 && !session.anchorLaunched) {
-                    double dx = selected.getX() - boss.getX();
-                    double dy = selected.getY(0.3333333333333333D) - boss.getEyeY();
-                    double dz = selected.getZ() - boss.getZ();
-                    double horizontal = Math.sqrt(dx * dx + dz * dz);
-                    Entity anchor = spawnScyllaHookToPlayer(level, boss, selected);
+                if (attackTick >= 47 && !session.anchorLaunched
+                        && attackTick >= session.nextAnchorLaunchTick
+                        && session.anchorAttempts < 3) {
+                    // Reuse the native hook if the original goal already launched it.
+                    Entity anchor = (Entity) invoke(boss, "getAnchor");
+                    if (anchor == null) {
+                        anchor = spawnScyllaHookToPlayer(level, boss, selected);
+                    }
                     session.anchorLaunched = anchor != null;
+                    if (session.anchorLaunched) {
+                        session.anchorAttempts++;
+                        session.lastAnchorLaunchTick = attackTick;
+                    }
                 }
 
                 if (attackTick > 47) {
@@ -774,11 +788,17 @@ public final class BossEnhancementMod {
                         if (anchor.distanceToSqr(selected) <= 16.0D) {
                             invoke(boss, "setFlying", false);
                             invoke(boss, "setEye", false);
+                            session.hookSucceeded = true;
                             invoke(boss, "setAttackState", 16);
                         } else {
                             anchor.discard();
                             session.anchorLaunched = false;
+                            session.nextAnchorLaunchTick = attackTick + 5;
                         }
+                    } else if (anchor == null && session.anchorLaunched
+                            && attackTick >= session.lastAnchorLaunchTick + 8) {
+                        session.anchorLaunched = false;
+                        session.nextAnchorLaunchTick = attackTick + 3;
                     }
                 }
             }
@@ -794,12 +814,18 @@ public final class BossEnhancementMod {
                     session.sawFinalState = false;
                     session.manualCycle = true;
                     session.anchorLaunched = false;
+                    session.anchorAttempts = 0;
+                    session.nextAnchorLaunchTick = 47;
+                    session.lastAnchorLaunchTick = 0;
+                    session.hookSucceeded = false;
+                    discardCurrentScyllaAnchor(boss);
                     invoke(boss, "setFlying", false);
                     invoke(boss, "setEye", true);
                     invoke(boss, "setAttackState", 15);
                 } else {
                     invoke(boss, "setFlying", false);
                     invoke(boss, "setEye", false);
+                    discardCurrentScyllaAnchor(boss);
                     SCYLLA_LEAPS.remove(id);
                 }
             } else if (state != 15 && state != 16 && state != 17 && state != 0) {
@@ -1038,6 +1064,10 @@ public final class BossEnhancementMod {
         private boolean manualCycle;
         private boolean anchorLaunched;
         private boolean sawFinalState;
+        private boolean hookSucceeded;
+        private int anchorAttempts;
+        private int nextAnchorLaunchTick = 47;
+        private int lastAnchorLaunchTick;
 
         private ScyllaLeap(UUID target) {
             this.target = target;
