@@ -447,6 +447,7 @@ public final class BossEnhancementMod {
         private static void spawnNetheriteFissures(ServerLevel level, LivingEntity boss,
                                                    double length, float damageScale) {
             double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot())) + Math.PI / 2.0D;
+            Set<UUID> damagedTargets = new HashSet<>();
             for (int branch = -1; branch <= 1; branch++) {
                 double angle = yaw + Math.toRadians(branch * 24.0D);
                 double dx = Math.cos(angle);
@@ -459,7 +460,7 @@ public final class BossEnhancementMod {
                             x, boss.getY() + 0.12D, z, 3, 0.18D, 0.04D, 0.18D, 0.0D);
                     level.sendParticles(net.minecraft.core.particles.ParticleTypes.FLAME,
                             x, boss.getY() + 0.15D, z, 2, 0.12D, 0.03D, 0.12D, 0.005D);
-                    damageNetheritePoint(level, boss, x, boss.getY(), z, 0.85D, damageScale);
+                    damageNetheritePoint(level, boss, x, boss.getY(), z, 0.85D, damageScale, damagedTargets);
                 }
             }
         }
@@ -499,13 +500,14 @@ public final class BossEnhancementMod {
 
         private static void damageNetheritePoint(ServerLevel level, LivingEntity boss,
                                                  double x, double y, double z,
-                                                 double radius, float damageScale) {
+                                                 double radius, float damageScale, Set<UUID> damagedTargets) {
             net.minecraft.world.phys.AABB area = new net.minecraft.world.phys.AABB(
                     x - radius, y - 1.0D, z - radius,
                     x + radius, y + 2.5D, z + radius);
             float damage = (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * damageScale);
             for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area)) {
-                if (target != boss && target.isAlive() && !boss.isAlliedTo(target)) {
+                if (target != boss && target.isAlive() && !boss.isAlliedTo(target)
+                        && damagedTargets.add(target.getUUID())) {
                     target.hurt(boss.damageSources().mobAttack(boss), damage);
                 }
             }
