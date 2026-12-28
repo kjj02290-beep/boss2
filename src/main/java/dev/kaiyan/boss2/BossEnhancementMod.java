@@ -46,8 +46,6 @@ public final class BossEnhancementMod {
     private static final String SCYLLA_ID = "cataclysm:scylla";
     private static final String MALEDICTUS_ID = "cataclysm:maledictus";
 
-    private static final String SCYLLA_ANCHOR =
-            "com.github.L_Ender.cataclysm.entity.InternalAnimationMonster.IABossMonsters.Scylla.Scylla_Ceraunus_Entity";
     private static final String SCYLLA_WATER_SPEAR =
             "com.github.L_Ender.cataclysm.entity.projectile.Water_Spear_Entity";
     private static final String SCYLLA_LIGHTNING_SPEAR =
@@ -66,7 +64,6 @@ public final class BossEnhancementMod {
     private static final Map<UUID, String> LAST_MELEE_TRIGGER = new HashMap<>();
     private static final Map<UUID, String> LAST_BOW_TRIGGER = new HashMap<>();
     private static final Map<UUID, List<BowVolley>> BOW_VOLLEYS = new HashMap<>();
-    private static final Map<UUID, ScyllaLeap> SCYLLA_LEAPS = new HashMap<>();
     private static final Map<UUID, Long> LAST_SCYLLA_CROSS_TRIGGER = new HashMap<>();
     private static final Map<UUID, GrabSequence> GRAB_SEQUENCES = new HashMap<>();
 
@@ -456,6 +453,21 @@ public final class BossEnhancementMod {
             int attackTick = getInt(readField(boss, "attackTicks"), 0);
             long gameTime = level.getGameTime();
 
+            // Disable Scylla's native anchor-assisted flying dive sequence completely.
+            // Its original AI goal uses flying_cooldown; locking this prevents restart.
+            setIntField(boss, "flying_cooldown", 1_000_000);
+            if (state == 15 || state == 16 || state == 17) {
+                Entity anchor = (Entity) invoke(boss, "getAnchor");
+                if (anchor != null && anchor.getClass().getName().equals(
+                        "com.github.L_Ender.cataclysm.entity.InternalAnimationMonster.IABossMonsters.Scylla.Scylla_Ceraunus_Entity")) {
+                    anchor.discard();
+                }
+                invoke(boss, "setFlying", false);
+                invoke(boss, "setEye", false);
+                invoke(boss, "setAttackState", 0);
+                return;
+            }
+
             // Disable Scylla's wave attack entirely. Its native AI goal checks this
             // cooldown before starting state 8; force it to stay disabled.
             setIntField(boss, "wave_cooldown", 1_000_000);
@@ -494,10 +506,9 @@ public final class BossEnhancementMod {
                     && isScyllaBasicAttackFrame(state, attackTick)
                     && LAST_SCYLLA_CROSS_TRIGGER.getOrDefault(boss.getUUID(), Long.MIN_VALUE) != gameTime) {
                 LAST_SCYLLA_CROSS_TRIGGER.put(boss.getUUID(), gameTime);
-                spawnScyllaCrossLightning(boss);
+                spawnScyllaFanLightning(boss);
             }
 
-            handleScyllaLeap(level, boss, state, attackTick);
         }
 
         private static boolean isScyllaBasicAttackFrame(int state, int tick) {
@@ -512,30 +523,27 @@ public final class BossEnhancementMod {
             };
         }
 
-        private static void spawnScyllaCrossLightning(LivingEntity boss) {
+        private static void spawnScyllaFanLightning(LivingEntity boss) {
             double forwardAngle = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()))
                     + Math.PI / 2.0D;
-            double forwardX = Math.cos(forwardAngle);
-            double forwardZ = Math.sin(forwardAngle);
-            double rightX = -forwardZ;
-            double rightZ = forwardX;
             double minY = boss.getY() - 2.0D;
             double maxY = boss.getY() + 5.0D;
+            double spread = Math.toRadians(70.0D);
 
-            for (int distance = 1; distance <= 6; distance++) {
-                double d = distance;
-                invoke(boss, "spawnLightning",
-                        boss.getX() + forwardX * d, boss.getZ() + forwardZ * d,
-                        minY, maxY, (float) forwardAngle, 0, 2.0F);
-                invoke(boss, "spawnLightning",
-                        boss.getX() - forwardX * d, boss.getZ() - forwardZ * d,
-                        minY, maxY, (float) (forwardAngle + Math.PI), 0, 2.0F);
-                invoke(boss, "spawnLightning",
-                        boss.getX() + rightX * d, boss.getZ() + rightZ * d,
-                        minY, maxY, (float) (forwardAngle + Math.PI / 2.0D), 0, 2.0F);
-                invoke(boss, "spawnLightning",
-                        boss.getX() - rightX * d, boss.getZ() - rightZ * d,
-                        minY, maxY, (float) (forwardAngle - Math.PI / 2.0D), 0, 2.0F);
+            // Three forward-facing branches: left 70 degrees, straight ahead,
+            // and right 70 degrees. Each branch extends six blocks from Scylla.
+            for (int branch = -1; branch <= 1; branch++) {
+                double angle = forwardAngle + branch * spread;
+                double dirX = Math.cos(angle);
+                double dirZ = Math.sin(angle);
+
+                for (int distance = 1; distance <= 6; distance++) {
+                    double d = distance;
+                    invoke(boss, "spawnLightning",
+                            boss.getX() + dirX * d,
+                            boss.getZ() + dirZ * d,
+                            minY, maxY, (float) angle, 0, 2.0F);
+                }
             }
         }
 
@@ -549,42 +557,6 @@ public final class BossEnhancementMod {
             for (Entity wave : waves) {
                 wave.discard();
             }
-        }
-
-        private static void discardCurrentScyllaAnchor(LivingEntity boss) {
-            Entity anchor = (Entity) invoke(boss, "getAnchor");
-            if (anchor != null && anchor.getClass().getName().equals(SCYLLA_ANCHOR)) {
-                anchor.discard();
-            }
-        }
-
-        private static Entity spawnScyllaHookToPlayer(ServerLevel level, LivingEntity boss, Player target) {
-            try {
-                Class<?> anchorClass = Class.forName(SCYLLA_ANCHOR);
-                Constructor<?> constructor = anchorClass.getConstructor(Level.class, LivingEntity.class);
-                Entity anchor = (Entity) constructor.newInstance(level, boss);
-
-                double dx = target.getX() - boss.getX();
-                // Match Cataclysm's native Scylla_Flying trajectory: aim from the
-                // newly constructed anchor's launch Y, not from the boss's eye height.
-                double dy = target.getY(0.3333333333333333D) - anchor.getY();
-                double dz = target.getZ() - boss.getZ();
-                double horizontal = Math.sqrt(dx * dx + dz * dz);
-
-                invoke(anchor, "setBaseDamage",
-                        configNumber("Scylla", "AnchorDamage",
-                                boss.getAttributeValue(Attributes.ATTACK_DAMAGE)));
-                invoke(anchor, "setPhase", getInt(invoke(boss, "isPhase"), 0));
-                invoke(anchor, "setControllerUUID", boss.getUUID());
-                invoke(anchor, "setHookMode", true);
-                invoke(anchor, "shoot", dx, dy + horizontal * 0.20D, dz, 2.0F, 0.0F);
-                invoke(boss, "setAnchorUUID", anchor.getUUID());
-                level.addFreshEntity(anchor);
-                return anchor;
-            } catch (Throwable throwable) {
-                reportReflectionError("Scylla leap hook", throwable);
-            }
-            return null;
         }
 
         private static void spawnRandomScyllaSpears(ServerLevel level, LivingEntity boss,
@@ -668,134 +640,6 @@ public final class BossEnhancementMod {
                     bolt.moveTo(player.getX(), player.getY(), player.getZ());
                     level.addFreshEntity(bolt);
                 }
-            }
-        }
-
-        private static void handleScyllaLeap(ServerLevel level, LivingEntity entity,
-                                              int state, int attackTick) {
-            if (!(entity instanceof Mob boss)) {
-                return;
-            }
-
-            UUID id = boss.getUUID();
-            ScyllaLeap session = SCYLLA_LEAPS.get(id);
-
-            // Capture the target exactly once at the beginning of the three-leap sequence.
-            if (state == 15 && session == null) {
-                LivingEntity selected = getTarget(boss);
-                if (!(selected instanceof Player) || !selected.isAlive()) {
-                    selected = nearbyPlayers(level, boss, 40.0D).stream().findFirst().orElse(null);
-                }
-                if (selected != null) {
-                    session = new ScyllaLeap(selected.getUUID());
-                    SCYLLA_LEAPS.put(id, session);
-                }
-            }
-
-            if (session == null) {
-                return;
-            }
-
-            Player selected = playerById(level, session.target);
-            if (selected == null) {
-                discardCurrentScyllaAnchor(boss);
-                SCYLLA_LEAPS.remove(id);
-                invoke(boss, "setFlying", false);
-                invoke(boss, "setAttackState", 0);
-                return;
-            }
-
-            if (state == 15 || state == 16 || state == 17) {
-                setTarget(boss, selected);
-            }
-
-            // The first leap is performed by Cataclysm's original goal.
-            // For leaps two and three, replay the same attack-state animation and timings
-            // because the original goal applies a long cooldown after the first landing.
-            if (state == 15 && session.manualCycle) {
-                if (attackTick == 0) {
-                    invoke(boss, "setEye", true);
-                }
-                if (attackTick < 47) {
-                    invoke(boss, "lookAt", selected, 30.0F, 90.0F);
-                    Object lookControl = invoke(boss, "getLookControl");
-                    invoke(lookControl, "setLookAt", selected, 30.0F, 90.0F);
-                }
-                if (attackTick == 9) {
-                    double dy = selected.getY() - boss.getY();
-                    double up = 1.7D + Math.max(0.0D, Math.min(7.0D, dy * 0.075D));
-                    invoke(boss, "setDeltaMovement", new Vec3(0.0D, up, 0.0D));
-                }
-                if (attackTick == 25) {
-                    invoke(boss, "setFlying", true);
-                    invoke(boss, "setDeltaMovement", Vec3.ZERO);
-                }
-                if (attackTick >= 47 && !session.anchorLaunched
-                        && attackTick >= session.nextAnchorLaunchTick
-                        && session.anchorAttempts < 3) {
-                    // Reuse the native hook if the original goal already launched it.
-                    Entity anchor = (Entity) invoke(boss, "getAnchor");
-                    if (anchor == null) {
-                        anchor = spawnScyllaHookToPlayer(level, boss, selected);
-                    }
-                    session.anchorLaunched = anchor != null;
-                    if (session.anchorLaunched) {
-                        session.anchorAttempts++;
-                        session.lastAnchorLaunchTick = attackTick;
-                    }
-                }
-
-                if (attackTick > 47) {
-                    Entity anchor = (Entity) invoke(boss, "getAnchor");
-                    boolean grabbed = anchor != null && Boolean.TRUE.equals(invoke(anchor, "getGrab"));
-                    if (anchor != null && grabbed) {
-                        // A hook that embedded in the ground far from the locked player
-                        // is a miss, not a successful leap. Do not make Scylla dive to it.
-                        if (anchor.distanceToSqr(selected) <= 16.0D) {
-                            invoke(boss, "setFlying", false);
-                            invoke(boss, "setEye", false);
-                            session.hookSucceeded = true;
-                            invoke(boss, "setAttackState", 16);
-                        } else {
-                            anchor.discard();
-                            session.anchorLaunched = false;
-                            session.nextAnchorLaunchTick = attackTick + 5;
-                        }
-                    } else if (anchor == null && session.anchorLaunched
-                            && attackTick >= session.lastAnchorLaunchTick + 8) {
-                        session.anchorLaunched = false;
-                        session.nextAnchorLaunchTick = attackTick + 3;
-                    }
-                }
-            }
-
-            // Wait for Cataclysm's normal state-17 goal to finish and return to idle.
-            if (state == 17 && attackTick >= 22) {
-                session.sawFinalState = true;
-            }
-
-            if (state == 0 && session.sawFinalState) {
-                session.completed++;
-                if (session.completed < 3) {
-                    session.sawFinalState = false;
-                    session.manualCycle = true;
-                    session.anchorLaunched = false;
-                    session.anchorAttempts = 0;
-                    session.nextAnchorLaunchTick = 47;
-                    session.lastAnchorLaunchTick = 0;
-                    session.hookSucceeded = false;
-                    discardCurrentScyllaAnchor(boss);
-                    invoke(boss, "setFlying", false);
-                    invoke(boss, "setEye", true);
-                    invoke(boss, "setAttackState", 15);
-                } else {
-                    invoke(boss, "setFlying", false);
-                    invoke(boss, "setEye", false);
-                    discardCurrentScyllaAnchor(boss);
-                    SCYLLA_LEAPS.remove(id);
-                }
-            } else if (state != 15 && state != 16 && state != 17 && state != 0) {
-                SCYLLA_LEAPS.remove(id);
             }
         }
 
@@ -1021,22 +865,6 @@ public final class BossEnhancementMod {
             this.airborne = airborne;
             this.nextAt = nextAt;
             this.remaining = remaining;
-        }
-    }
-
-    private static final class ScyllaLeap {
-        private final UUID target;
-        private int completed;
-        private boolean manualCycle;
-        private boolean anchorLaunched;
-        private boolean sawFinalState;
-        private boolean hookSucceeded;
-        private int anchorAttempts;
-        private int nextAnchorLaunchTick = 47;
-        private int lastAnchorLaunchTick;
-
-        private ScyllaLeap(UUID target) {
-            this.target = target;
         }
     }
 
