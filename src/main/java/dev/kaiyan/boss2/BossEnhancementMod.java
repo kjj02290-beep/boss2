@@ -187,9 +187,16 @@ public final class BossEnhancementMod {
                 MALEDICTUS_FULL_STACK_ULTIMATE.putIfAbsent(bossId, rageStacks >= 5);
                 if (attackTick == 34 && MALEDICTUS_FULL_STACK_ULTIMATE.getOrDefault(bossId, false)
                         && MALEDICTUS_ULTIMATE_HEALED.add(bossId)) {
-                    boss.heal(boss.getMaxHealth() * 0.30F);
+                    // Full-stack Mass Effect restores 5% of maximum health.
+                    boss.heal(boss.getMaxHealth() * 0.05F);
                 }
             } else {
+                // Cataclysm's native Mass Effect chance is 7% per rage stack (35% at 5).
+                // Clear its 150-tick cooldown while idle at full rage so the native
+                // probability is rolled repeatedly instead of only once per cooldown.
+                if (rageStacks >= 5) {
+                    setIntField(boss, "masseffect_cooldown", 0);
+                }
                 MALEDICTUS_FULL_STACK_ULTIMATE.remove(bossId);
                 MALEDICTUS_ULTIMATE_HEALED.remove(bossId);
             }
@@ -427,19 +434,16 @@ public final class BossEnhancementMod {
         private static void runNetheriteMonstrosity(ServerLevel level, LivingEntity boss) {
             int state = getInt(invoke(boss, "getAttackState"), 0);
             int attackTick = getInt(readField(boss, "attackTicks"), 0);
-            float healthRatio = boss.getHealth() / Math.max(1.0F, boss.getMaxHealth());
-
-            // Additional effects are attached to native attack frames; vanilla AI and animations remain untouched.
-            if (healthRatio > 0.60F) {
-                if (state == 3 && attackTick == 19) {
-                    spawnNetheriteFissures(level, boss, 6.0D, 0.18F);
-                }
-            } else if (healthRatio > 0.25F) {
-                if (state == 3 && (attackTick == 19 || attackTick == 27 || attackTick == 35)) {
-                    int pulse = attackTick == 19 ? 1 : attackTick == 27 ? 2 : 3;
-                    spawnNetheriteShockwave(level, boss, 2.5D + pulse * 1.6D, 0.22F);
-                }
-            } else if (state == 9 && attackTick == 9) {
+            // All three enhancement patterns are available from 100% health.
+            // They remain attached to the boss's native attack frames.
+            if (state == 3 && attackTick == 19) {
+                spawnNetheriteFissures(level, boss, 6.0D, 0.18F);
+            }
+            if (state == 3 && (attackTick == 19 || attackTick == 27 || attackTick == 35)) {
+                int pulse = attackTick == 19 ? 1 : attackTick == 27 ? 2 : 3;
+                spawnNetheriteShockwave(level, boss, 2.5D + pulse * 1.6D, 0.22F);
+            }
+            if (state == 9 && attackTick == 9) {
                 spawnNetheriteFinalEruption(level, boss);
             }
         }
@@ -665,7 +669,8 @@ public final class BossEnhancementMod {
 
             for (int i = 0; i < count; i++) {
                 double yaw = ThreadLocalRandom.current().nextDouble(0.0D, Math.PI * 2.0D);
-                double pitch = ThreadLocalRandom.current().nextDouble(-0.24D, 0.28D);
+                // Additional spears are angled slightly downward toward the ground.
+                double pitch = -0.25D;
                 double horizontal = Math.cos(pitch);
                 Vec3 direction = new Vec3(Math.cos(yaw) * horizontal,
                         Math.sin(pitch), Math.sin(yaw) * horizontal).normalize();
@@ -681,7 +686,8 @@ public final class BossEnhancementMod {
             double spawnY = boss.getY() + Math.max(boss.getBbHeight() * 0.80D, 1.25D);
             for (int i = 0; i < count; i++) {
                 double angle = Math.PI * 2.0D * i / count;
-                Vec3 direction = new Vec3(Math.cos(angle), 0.04D, Math.sin(angle)).normalize();
+                // Added radial water spears also travel slightly downward.
+                Vec3 direction = new Vec3(Math.cos(angle), -0.25D, Math.sin(angle)).normalize();
                 double spawnX = boss.getX() + direction.x * spawnRadius;
                 double spawnZ = boss.getZ() + direction.z * spawnRadius;
                 spawnScyllaSpear(level, boss, false, direction, spawnX, spawnY, spawnZ);
