@@ -47,6 +47,7 @@ public final class BossEnhancementMod {
 
     private static final String SCYLLA_ID = "cataclysm:scylla";
     private static final String MALEDICTUS_ID = "cataclysm:maledictus";
+    private static final String NETHERITE_MONSTROSITY_ID = "cataclysm:netherite_monstrosity";
 
     private static final String SCYLLA_WATER_SPEAR =
             "com.github.L_Ender.cataclysm.entity.projectile.Water_Spear_Entity";
@@ -87,6 +88,8 @@ public final class BossEnhancementMod {
                 runMaledictus(level, entity);
             } else if (isEnhanced(entity, SCYLLA_ID)) {
                 runScylla(level, entity);
+            } else if (isEnhanced(entity, NETHERITE_MONSTROSITY_ID)) {
+                runNetheriteMonstrosity(level, entity);
             }
         }
 
@@ -421,6 +424,109 @@ public final class BossEnhancementMod {
             }
         }
 
+        private static void runNetheriteMonstrosity(ServerLevel level, LivingEntity boss) {
+            int state = getInt(invoke(boss, "getAttackState"), 0);
+            int attackTick = getInt(readField(boss, "attackTicks"), 0);
+            float healthRatio = boss.getHealth() / Math.max(1.0F, boss.getMaxHealth());
+
+            // Additional effects are attached to native attack frames; vanilla AI and animations remain untouched.
+            if (healthRatio > 0.60F) {
+                if (state == 3 && attackTick == 19) {
+                    spawnNetheriteFissures(level, boss, 6.0D, 0.18F);
+                }
+            } else if (healthRatio > 0.25F) {
+                if (state == 3 && (attackTick == 19 || attackTick == 27 || attackTick == 35)) {
+                    int pulse = attackTick == 19 ? 1 : attackTick == 27 ? 2 : 3;
+                    spawnNetheriteShockwave(level, boss, 2.5D + pulse * 1.6D, 0.22F);
+                }
+            } else if (state == 9 && attackTick == 9) {
+                spawnNetheriteFinalEruption(level, boss);
+            }
+        }
+
+        private static void spawnNetheriteFissures(ServerLevel level, LivingEntity boss,
+                                                   double length, float damageScale) {
+            double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot())) + Math.PI / 2.0D;
+            for (int branch = -1; branch <= 1; branch++) {
+                double angle = yaw + Math.toRadians(branch * 24.0D);
+                double dx = Math.cos(angle);
+                double dz = Math.sin(angle);
+                for (int step = 1; step <= 8; step++) {
+                    double distance = length * step / 8.0D;
+                    double x = boss.getX() + dx * distance;
+                    double z = boss.getZ() + dz * distance;
+                    level.sendParticles(net.minecraft.core.particles.ParticleTypes.LAVA,
+                            x, boss.getY() + 0.12D, z, 3, 0.18D, 0.04D, 0.18D, 0.0D);
+                    level.sendParticles(net.minecraft.core.particles.ParticleTypes.FLAME,
+                            x, boss.getY() + 0.15D, z, 2, 0.12D, 0.03D, 0.12D, 0.005D);
+                    damageNetheritePoint(level, boss, x, boss.getY(), z, 0.85D, damageScale);
+                }
+            }
+        }
+
+        private static void spawnNetheriteShockwave(ServerLevel level, LivingEntity boss,
+                                                    double radius, float damageScale) {
+            int points = Math.max(24, (int) (radius * 12.0D));
+            for (int i = 0; i < points; i++) {
+                double angle = Math.PI * 2.0D * i / points;
+                double x = boss.getX() + Math.cos(angle) * radius;
+                double z = boss.getZ() + Math.sin(angle) * radius;
+                level.sendParticles(net.minecraft.core.particles.ParticleTypes.FLAME,
+                        x, boss.getY() + 0.12D, z, 2, 0.12D, 0.05D, 0.12D, 0.005D);
+                level.sendParticles(net.minecraft.core.particles.ParticleTypes.LAVA,
+                        x, boss.getY() + 0.18D, z, 1, 0.08D, 0.03D, 0.08D, 0.0D);
+            }
+            damageNetheriteRing(level, boss, radius, 1.15D, damageScale);
+        }
+
+        private static void spawnNetheriteFinalEruption(ServerLevel level, LivingEntity boss) {
+            double radius = 8.0D;
+            int points = 64;
+            for (int i = 0; i < points; i++) {
+                double angle = Math.PI * 2.0D * i / points;
+                double distance = 2.0D + (i % 4) * 1.35D;
+                double x = boss.getX() + Math.cos(angle) * distance;
+                double z = boss.getZ() + Math.sin(angle) * distance;
+                level.sendParticles(net.minecraft.core.particles.ParticleTypes.LAVA,
+                        x, boss.getY() + 0.25D, z, 4, 0.22D, 0.18D, 0.22D, 0.0D);
+                level.sendParticles(net.minecraft.core.particles.ParticleTypes.FLAME,
+                        x, boss.getY() + 0.35D, z, 5, 0.28D, 0.16D, 0.28D, 0.015D);
+                level.sendParticles(net.minecraft.core.particles.ParticleTypes.SMOKE,
+                        x, boss.getY() + 0.65D, z, 2, 0.18D, 0.25D, 0.18D, 0.01D);
+            }
+            damageNetheriteRing(level, boss, radius, 2.0D, 0.45F);
+        }
+
+        private static void damageNetheritePoint(ServerLevel level, LivingEntity boss,
+                                                 double x, double y, double z,
+                                                 double radius, float damageScale) {
+            net.minecraft.world.phys.AABB area = new net.minecraft.world.phys.AABB(
+                    x - radius, y - 1.0D, z - radius,
+                    x + radius, y + 2.5D, z + radius);
+            float damage = (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * damageScale);
+            for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area)) {
+                if (target != boss && target.isAlive() && !boss.isAlliedTo(target)) {
+                    target.hurt(boss.damageSources().mobAttack(boss), damage);
+                }
+            }
+        }
+
+        private static void damageNetheriteRing(ServerLevel level, LivingEntity boss,
+                                                double radius, double thickness, float damageScale) {
+            net.minecraft.world.phys.AABB area = boss.getBoundingBox().inflate(radius + thickness, 2.0D, radius + thickness);
+            float damage = (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * damageScale);
+            double inner = Math.max(0.0D, radius - thickness);
+            for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area)) {
+                if (target == boss || !target.isAlive() || boss.isAlliedTo(target)) {
+                    continue;
+                }
+                double distance = Math.sqrt(target.distanceToSqr(boss));
+                if (distance >= inner && distance <= radius + thickness) {
+                    target.hurt(boss.damageSources().mobAttack(boss), damage);
+                }
+            }
+        }
+
         private static void runScylla(ServerLevel level, LivingEntity boss) {
             int state = getInt(invoke(boss, "getAttackState"), 0);
             int attackTick = getInt(readField(boss, "attackTicks"), 0);
@@ -633,10 +739,13 @@ public final class BossEnhancementMod {
         }
 
         private static boolean isEnhanced(Entity entity, String expectedId) {
-            if (entity == null || !entity.getTags().contains(ENHANCED_TAG)) {
+            if (entity == null) {
                 return false;
             }
-            return expectedId.equals(String.valueOf(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())));
+            boolean tagged = entity.getTags().contains(ENHANCED_TAG)
+                    || entity.getPersistentData().getBoolean(ENHANCED_TAG);
+            return tagged && expectedId.equals(
+                    String.valueOf(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())));
         }
     }
 
