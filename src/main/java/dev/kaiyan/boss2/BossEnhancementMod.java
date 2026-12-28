@@ -64,7 +64,7 @@ public final class BossEnhancementMod {
     private static final Map<UUID, String> LAST_MELEE_TRIGGER = new HashMap<>();
     private static final Map<UUID, String> LAST_BOW_TRIGGER = new HashMap<>();
     private static final Map<UUID, List<BowVolley>> BOW_VOLLEYS = new HashMap<>();
-    private static final Map<UUID, Long> LAST_SCYLLA_CROSS_TRIGGER = new HashMap<>();
+    private static final Map<UUID, Long> LAST_SCYLLA_FAN_TRIGGER = new HashMap<>();
     private static final Map<UUID, GrabSequence> GRAB_SEQUENCES = new HashMap<>();
 
     public BossEnhancementMod() {
@@ -453,21 +453,8 @@ public final class BossEnhancementMod {
             int attackTick = getInt(readField(boss, "attackTicks"), 0);
             long gameTime = level.getGameTime();
 
-            // Disable Scylla's native anchor-assisted flying dive sequence completely.
-            // Its original AI goal uses flying_cooldown; locking this prevents restart.
-            setIntField(boss, "flying_cooldown", 1_000_000);
-            if (state == 15 || state == 16 || state == 17) {
-                Entity anchor = (Entity) invoke(boss, "getAnchor");
-                if (anchor != null && anchor.getClass().getName().equals(
-                        "com.github.L_Ender.cataclysm.entity.InternalAnimationMonster.IABossMonsters.Scylla.Scylla_Ceraunus_Entity")) {
-                    anchor.discard();
-                }
-                invoke(boss, "setFlying", false);
-                invoke(boss, "setEye", false);
-                invoke(boss, "setAttackState", 0);
-                return;
-            }
-
+            // The custom three-leap replay has been removed. Scylla keeps only
+            // Cataclysm's original single anchor jump cycle.
             // Disable Scylla's wave attack entirely. Its native AI goal checks this
             // cooldown before starting state 8; force it to stay disabled.
             setIntField(boss, "wave_cooldown", 1_000_000);
@@ -481,8 +468,8 @@ public final class BossEnhancementMod {
                 return;
             }
 
-            // Remove the old extra three-anchor fan. The native pull-hook used by the leap
-            // sequence is retained because the leap animation depends on it.
+            // Keep native spear and non-repeating anchor behavior; only the custom
+            // three-consecutive-leap sequence has been removed.
             if (state == 11 && attackTick == 27) {
                 spawnRandomScyllaSpears(level, boss, false, 20);
             }
