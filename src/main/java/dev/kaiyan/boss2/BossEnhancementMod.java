@@ -52,8 +52,6 @@ public final class BossEnhancementMod {
             "com.github.L_Ender.cataclysm.entity.projectile.Water_Spear_Entity";
     private static final String SCYLLA_LIGHTNING_SPEAR =
             "com.github.L_Ender.cataclysm.entity.projectile.Lightning_Spear_Entity";
-    private static final String SCYLLA_WAVE =
-            "com.github.L_Ender.cataclysm.entity.effect.Wave_Entity";
     private static final String MALEDICTUS_ARROW =
             "com.github.L_Ender.cataclysm.entity.projectile.Phantom_Arrow_Entity";
 
@@ -69,7 +67,6 @@ public final class BossEnhancementMod {
     private static final Map<UUID, String> LAST_BOW_TRIGGER = new HashMap<>();
     private static final Map<UUID, List<BowVolley>> BOW_VOLLEYS = new HashMap<>();
     private static final Map<UUID, ScyllaLeap> SCYLLA_LEAPS = new HashMap<>();
-    private static final Map<UUID, ScyllaWaveSequence> SCYLLA_WAVE_SEQUENCES = new HashMap<>();
     private static final Map<UUID, Long> LAST_SCYLLA_CROSS_TRIGGER = new HashMap<>();
     private static final Map<UUID, GrabSequence> GRAB_SEQUENCES = new HashMap<>();
 
@@ -457,7 +454,19 @@ public final class BossEnhancementMod {
         private static void runScylla(ServerLevel level, LivingEntity boss) {
             int state = getInt(invoke(boss, "getAttackState"), 0);
             int attackTick = getInt(readField(boss, "attackTicks"), 0);
-            long gameTime = level.getGameTime();
+
+            // Disable Scylla's wave attack entirely. Its native AI goal checks this
+            // cooldown before starting state 8; force it to stay disabled.
+            setIntField(boss, "wave_cooldown", 1_000_000);
+
+            // Clear any waves left by an earlier attack and cancel state 8 before
+            // Scylla processes its native wave attack frames.
+            discardScyllaWaves(level, boss);
+            if (state == 8) {
+                invoke(boss, "setEye", false);
+                invoke(boss, "setAttackState", 0);
+                return;
+            }
 
             // Remove the old extra three-anchor fan. The native pull-hook used by the leap
             // sequence is retained because the leap animation depends on it.
@@ -478,26 +487,6 @@ public final class BossEnhancementMod {
             if (state == 18 && attackTick == 39) {
                 // State 18 performs its first lightning slam at tick 25 and second at tick 53.
                 spawnRadialWaterSpears(level, boss, 20);
-            }
-
-            // State 8 is Scylla's native wave attack. Replace its two spread volleys
-            // with two full-circle volleys, twenty waves each, forty ticks apart.
-            if (state == 8 && attackTick >= 35) {
-                ScyllaWaveSequence sequence = SCYLLA_WAVE_SEQUENCES.get(boss.getUUID());
-                if (sequence == null) {
-                    spawnRadialScyllaWaves(level, boss, 20);
-                    SCYLLA_WAVE_SEQUENCES.put(boss.getUUID(),
-                            new ScyllaWaveSequence(gameTime + 40L));
-                }
-                // Cataclysm's native spread waves are created at ticks 35 and 41.
-                // Remove only those native waves; custom radial waves carry a marker tag.
-                discardNativeScyllaWaves(level, boss);
-            }
-
-            ScyllaWaveSequence waveSequence = SCYLLA_WAVE_SEQUENCES.get(boss.getUUID());
-            if (waveSequence != null && gameTime >= waveSequence.secondVolleyAt) {
-                spawnRadialScyllaWaves(level, boss, 20);
-                SCYLLA_WAVE_SEQUENCES.remove(boss.getUUID());
             }
 
             if (boss.getHealth() <= boss.getMaxHealth() * 0.50F
@@ -549,50 +538,11 @@ public final class BossEnhancementMod {
             }
         }
 
-        private static void spawnRadialScyllaWaves(ServerLevel level, LivingEntity boss, int count) {
-            try {
-                Class<?> waveClass = Class.forName(SCYLLA_WAVE);
-                Constructor<?> constructor = waveClass.getConstructor(
-                        Level.class, LivingEntity.class, int.class, float.class);
-
-                // Mirror Cataclysm's native SummonWave placement: all waves begin at
-                // one shared point in front of Scylla. Only their headings are spread.
-                // The previous perimeter placement caused the large 1.7 x 2.0 wave
-                // hitboxes to overlap the boss and nearby terrain at spawn time.
-                float bodyYaw = getFloat(readField(boss, "yBodyRot"), boss.getYRot());
-                double facing = Math.toRadians(bodyYaw) + Math.PI / 2.0D;
-                double spawnX = boss.getX() + Math.cos(facing) * 2.4D;
-                double spawnY = boss.getY();
-                double spawnZ = boss.getZ() + Math.sin(facing) * 2.4D;
-                double angleStep = 360.0D / count;
-                double firstAngleOffset = (count - 1) / 2.0D * angleStep;
-
-                for (int i = 0; i < count; i++) {
-                    // Same orientation math as Scylla_Entity.SummonWave, but 20
-                    // evenly spaced headings cover the full 360-degree circle.
-                    double angle = bodyYaw - firstAngleOffset + i * angleStep;
-                    double rad = Math.toRadians(angle);
-                    double dx = -Math.sin(rad);
-                    double dz = Math.cos(rad);
-
-                    Entity wave = (Entity) constructor.newInstance(level, boss, 80, 9.0F);
-                    invoke(wave, "setPos", spawnX, spawnY, spawnZ);
-                    invoke(wave, "setState", 1);
-                    invoke(wave, "setYRot",
-                            (float) -(Math.atan2(dx, dz) * (180.0D / Math.PI)));
-                    wave.addTag("boss2_scylla_radial_wave");
-                    level.addFreshEntity(wave);
-                }
-            } catch (Throwable throwable) {
-                reportReflectionError("Scylla radial wave volley", throwable);
-            }
-        }
-
-        private static void discardNativeScyllaWaves(ServerLevel level, LivingEntity boss) {
+        private static void discardScyllaWaves(ServerLevel level, LivingEntity boss) {
             List<Entity> waves = level.getEntitiesOfClass(Entity.class,
                     boss.getBoundingBox().inflate(48.0D),
-                    entity -> entity.getClass().getName().equals(SCYLLA_WAVE)
-                            && !entity.getTags().contains("boss2_scylla_radial_wave")
+                    entity -> entity.getClass().getName().equals(
+                            "com.github.L_Ender.cataclysm.entity.effect.Wave_Entity")
                             && boss.getUUID().equals(invoke(entity, "getOwner") instanceof Entity owner
                             ? owner.getUUID() : null));
             for (Entity wave : waves) {
@@ -1086,14 +1036,6 @@ public final class BossEnhancementMod {
 
         private ScyllaLeap(UUID target) {
             this.target = target;
-        }
-    }
-
-    private static final class ScyllaWaveSequence {
-        private final long secondVolleyAt;
-
-        private ScyllaWaveSequence(long secondVolleyAt) {
-            this.secondVolleyAt = secondVolleyAt;
         }
     }
 
