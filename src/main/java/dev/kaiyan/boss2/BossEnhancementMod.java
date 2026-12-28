@@ -669,8 +669,7 @@ public final class BossEnhancementMod {
 
             for (int i = 0; i < count; i++) {
                 double yaw = ThreadLocalRandom.current().nextDouble(0.0D, Math.PI * 2.0D);
-                // Additional spears are angled slightly downward toward the ground.
-                double pitch = -0.25D;
+                double pitch = ThreadLocalRandom.current().nextDouble(-0.24D, 0.28D);
                 double horizontal = Math.cos(pitch);
                 Vec3 direction = new Vec3(Math.cos(yaw) * horizontal,
                         Math.sin(pitch), Math.sin(yaw) * horizontal).normalize();
@@ -686,8 +685,7 @@ public final class BossEnhancementMod {
             double spawnY = boss.getY() + Math.max(boss.getBbHeight() * 0.80D, 1.25D);
             for (int i = 0; i < count; i++) {
                 double angle = Math.PI * 2.0D * i / count;
-                // Added radial water spears also travel slightly downward.
-                Vec3 direction = new Vec3(Math.cos(angle), -0.25D, Math.sin(angle)).normalize();
+                Vec3 direction = new Vec3(Math.cos(angle), 0.04D, Math.sin(angle)).normalize();
                 double spawnX = boss.getX() + direction.x * spawnRadius;
                 double spawnZ = boss.getZ() + direction.z * spawnRadius;
                 spawnScyllaSpear(level, boss, false, direction, spawnX, spawnY, spawnZ);
