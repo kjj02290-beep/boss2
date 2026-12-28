@@ -334,8 +334,9 @@ public final class BossEnhancementMod {
                     return;
                 }
                 setTarget(boss, current);
+                UUID activeTarget = sequence.currentTarget;
                 if (boss.getPassengers().stream().anyMatch(passenger ->
-                        passenger.getUUID().equals(sequence.currentTarget))) {
+                        passenger.getUUID().equals(activeTarget))) {
                     sequence.succeeded = true;
                 }
                 return;
