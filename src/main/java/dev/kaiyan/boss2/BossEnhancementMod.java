@@ -627,11 +627,10 @@ public final class BossEnhancementMod {
 
         private static void spawnRandomScyllaSpears(ServerLevel level, LivingEntity boss,
                                                      boolean lightning, int count) {
-            double forward = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()))
-                    + Math.PI / 2.0D;
-            double originX = boss.getX() - Math.cos(forward) * 0.5D;
-            double originY = boss.getY() + boss.getBbHeight() * 0.80D;
-            double originZ = boss.getZ() - Math.sin(forward) * 0.5D;
+            // Spawn each spear outside Scylla's hitbox, on the same side as its travel
+            // direction. This prevents the extra volley from starting inside the boss.
+            double spawnRadius = boss.getBbWidth() * 0.5D + 0.65D;
+            double spawnY = boss.getY() + Math.max(boss.getBbHeight() * 0.80D, 1.25D);
 
             for (int i = 0; i < count; i++) {
                 double yaw = ThreadLocalRandom.current().nextDouble(0.0D, Math.PI * 2.0D);
@@ -639,17 +638,22 @@ public final class BossEnhancementMod {
                 double horizontal = Math.cos(pitch);
                 Vec3 direction = new Vec3(Math.cos(yaw) * horizontal,
                         Math.sin(pitch), Math.sin(yaw) * horizontal).normalize();
-                spawnScyllaSpear(level, boss, lightning, direction, originX, originY, originZ);
+                double spawnX = boss.getX() + direction.x * spawnRadius;
+                double spawnZ = boss.getZ() + direction.z * spawnRadius;
+                spawnScyllaSpear(level, boss, lightning, direction, spawnX, spawnY, spawnZ);
             }
         }
 
         private static void spawnRadialWaterSpears(ServerLevel level, LivingEntity boss, int count) {
-            double originY = boss.getY() + boss.getBbHeight() * 0.72D;
+            // Keep the circular volley above the ground and outside Scylla's hitbox.
+            double spawnRadius = boss.getBbWidth() * 0.5D + 0.65D;
+            double spawnY = boss.getY() + Math.max(boss.getBbHeight() * 0.80D, 1.25D);
             for (int i = 0; i < count; i++) {
                 double angle = Math.PI * 2.0D * i / count;
                 Vec3 direction = new Vec3(Math.cos(angle), 0.04D, Math.sin(angle)).normalize();
-                spawnScyllaSpear(level, boss, false, direction,
-                        boss.getX(), originY, boss.getZ());
+                double spawnX = boss.getX() + direction.x * spawnRadius;
+                double spawnZ = boss.getZ() + direction.z * spawnRadius;
+                spawnScyllaSpear(level, boss, false, direction, spawnX, spawnY, spawnZ);
             }
         }
 
@@ -669,9 +673,9 @@ public final class BossEnhancementMod {
                         Math.sqrt(direction.x * direction.x + direction.z * direction.z))
                         * (180.0D / Math.PI));
 
-                invoke(spear, "setYRot", yaw);
-                invoke(spear, "setXRot", pitch);
-                invoke(spear, "setPosRaw", x, y, z);
+                // moveTo synchronizes position, hitbox and rotation before the entity
+                // is inserted into the world (setPosRaw through reflection did not).
+                spear.moveTo(x, y, z, yaw, pitch);
 
                 if (lightning) {
                     invoke(spear, "setAreaDamage", (float) configNumber("Scylla",
