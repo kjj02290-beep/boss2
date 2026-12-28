@@ -463,7 +463,7 @@ public final class BossEnhancementMod {
             if (state == 10 && attackTick == 27) {
                 spawnRandomScyllaSpears(level, boss, true, 5);
             }
-            if (state == 10 && attackTick == 32 && getInt(invoke(boss, "isPhase"), 0) > 0) {
+            if (state == 10 && attackTick == 32 && getInt(invoke(boss, "isPhase"), 0) >= 2) {
                 // Cataclysm emits two additional aimed lightning spears at this phase-2 volley.
                 // Give each of those two shots its own five random, non-homing companions.
                 spawnRandomScyllaSpears(level, boss, true, 10);
@@ -471,8 +471,8 @@ public final class BossEnhancementMod {
             if (state == 9 && attackTick == 115) {
                 strikeNearbyPlayers(level, boss, 20.0D);
             }
-            if (state == 25 && attackTick == 60) {
-                // The two original lightning impacts occur at ticks 21 and 104.
+            if (state == 18 && attackTick == 39) {
+                // State 18 performs its first lightning slam at tick 25 and second at tick 53.
                 spawnRadialWaterSpears(level, boss, 20);
             }
 
@@ -510,7 +510,11 @@ public final class BossEnhancementMod {
                         configNumber("Scylla", "AnchorDamage",
                                 boss.getAttributeValue(Attributes.ATTACK_DAMAGE)));
                 invoke(anchor, "setPhase", getInt(invoke(boss, "isPhase"), 0));
-                invoke(anchor, "setControllerUUID", boss.getUUID());
+                // Only the primary hook needs to become the boss's tracked chain anchor.
+                // Fan companions keep their own flight and must not overwrite the tracked UUID.
+                if (registerAsBossAnchor || hookMode) {
+                    invoke(anchor, "setControllerUUID", boss.getUUID());
+                }
                 if (hookMode) {
                     invoke(anchor, "setHookMode", true);
                 }
@@ -615,6 +619,7 @@ public final class BossEnhancementMod {
             UUID id = boss.getUUID();
             ScyllaLeap session = SCYLLA_LEAPS.get(id);
 
+            // Capture the target exactly once at the beginning of the three-leap sequence.
             if (state == 15 && session == null) {
                 LivingEntity selected = getTarget(boss);
                 if (!(selected instanceof Player) || !selected.isAlive()) {
@@ -633,6 +638,7 @@ public final class BossEnhancementMod {
             Player selected = playerById(level, session.target);
             if (selected == null) {
                 SCYLLA_LEAPS.remove(id);
+                invoke(boss, "setFlying", false);
                 invoke(boss, "setAttackState", 0);
                 return;
             }
@@ -641,8 +647,13 @@ public final class BossEnhancementMod {
                 setTarget(boss, selected);
             }
 
+            // The first leap is performed by Cataclysm's original goal.
+            // For leaps two and three, replay the same attack-state animation and timings
+            // because the original goal applies a long cooldown after the first landing.
             if (state == 15 && session.manualCycle) {
-                // Recreate Cataclysm's launch timing for the two additional leaps.
+                if (attackTick == 0) {
+                    invoke(boss, "setEye", true);
+                }
                 if (attackTick < 47) {
                     invoke(boss, "lookAt", selected, 30.0F, 90.0F);
                     Object lookControl = invoke(boss, "getLookControl");
@@ -653,6 +664,10 @@ public final class BossEnhancementMod {
                     double up = 1.7D + Math.max(0.0D, Math.min(7.0D, dy * 0.075D));
                     invoke(boss, "setDeltaMovement", new Vec3(0.0D, up, 0.0D));
                 }
+                if (attackTick == 25) {
+                    invoke(boss, "setFlying", true);
+                    invoke(boss, "setDeltaMovement", Vec3.ZERO);
+                }
                 if (attackTick == 47 && !session.anchorLaunched) {
                     double dx = selected.getX() - boss.getX();
                     double dy = selected.getY(0.3333333333333333D) - boss.getEyeY();
@@ -660,9 +675,7 @@ public final class BossEnhancementMod {
                     double horizontal = Math.sqrt(dx * dx + dz * dz);
                     Entity anchor = spawnScyllaAnchor(level, boss, dx, dy + horizontal * 0.20D,
                             dz, true, true);
-                    if (anchor != null) {
-                        session.anchorLaunched = true;
-                    }
+                    session.anchorLaunched = anchor != null;
                 }
 
                 if (attackTick > 47) {
@@ -670,21 +683,29 @@ public final class BossEnhancementMod {
                     boolean grabbed = anchor != null && Boolean.TRUE.equals(invoke(anchor, "getGrab"));
                     if (anchor == null || grabbed || attackTick >= 70) {
                         invoke(boss, "setFlying", false);
+                        invoke(boss, "setEye", false);
                         invoke(boss, "setAttackState", 16);
                     }
                 }
             }
 
-            if (state == 17 && attackTick >= 23) {
+            // Wait for Cataclysm's normal state-17 goal to finish and return to idle.
+            if (state == 17 && attackTick >= 22) {
+                session.sawFinalState = true;
+            }
+
+            if (state == 0 && session.sawFinalState) {
                 session.completed++;
                 if (session.completed < 3) {
+                    session.sawFinalState = false;
                     session.manualCycle = true;
                     session.anchorLaunched = false;
                     invoke(boss, "setFlying", false);
+                    invoke(boss, "setEye", true);
                     invoke(boss, "setAttackState", 15);
                 } else {
                     invoke(boss, "setFlying", false);
-                    invoke(boss, "setAttackState", 0);
+                    invoke(boss, "setEye", false);
                     SCYLLA_LEAPS.remove(id);
                 }
             } else if (state != 15 && state != 16 && state != 17 && state != 0) {
@@ -922,6 +943,7 @@ public final class BossEnhancementMod {
         private int completed;
         private boolean manualCycle;
         private boolean anchorLaunched;
+        private boolean sawFinalState;
 
         private ScyllaLeap(UUID target) {
             this.target = target;
