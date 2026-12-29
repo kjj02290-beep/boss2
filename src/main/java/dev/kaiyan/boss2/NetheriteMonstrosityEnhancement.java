@@ -81,8 +81,7 @@ public final class NetheriteMonstrosityEnhancement {
         int state = readIntMethod(boss, "getAttackState", 0);
         int attackTick = readIntField(boss, "attackTicks", 0);
 
-        // State 3 is the ground-impact beat: retain the fissures and add ten
-        // randomly distributed flame jets, one every half second.
+        // State 3 is the ground-impact beat: retain the fissures and add ten fixed flame pillars.
         if (state == 3 && attackTick == 19) {
             spawnForwardFissures(level, boss, 6.0D, 0.18F);
             beginGroundJetSequence(level, boss, gameTime);
@@ -152,8 +151,6 @@ public final class NetheriteMonstrosityEnhancement {
             double groundY = groundHeight(level, x, z);
 
             spawnFlamePillarParticle(level, x, groundY, z);
-            level.sendParticles(ParticleTypes.LAVA,
-                    x, groundY + 0.18D, z, 1, 0.08D, 0.03D, 0.08D, 0.0D);
         }
 
         damageRing(level, boss, radius, 1.15D, damageScale, fireSeconds);
