@@ -129,7 +129,7 @@ public final class NetheriteMonstrosityEnhancement {
                 double distance = length * step / 8.0D;
                 double x = boss.getX() + dx * distance;
                 double z = boss.getZ() + dz * distance;
-                double groundY = groundHeight(level, x, z);
+                double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
 
                 level.sendParticles(ParticleTypes.LAVA,
                         x, groundY + 0.12D, z, 3, 0.18D, 0.04D, 0.18D, 0.0D);
@@ -148,7 +148,7 @@ public final class NetheriteMonstrosityEnhancement {
             double angle = Math.PI * 2.0D * i / points;
             double x = boss.getX() + Math.cos(angle) * radius;
             double z = boss.getZ() + Math.sin(angle) * radius;
-            double groundY = groundHeight(level, x, z);
+            double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
 
             spawnFlamePillarParticle(level, x, groundY, z);
         }
@@ -285,7 +285,7 @@ public final class NetheriteMonstrosityEnhancement {
             for (int side : new int[]{-1, 1}) {
                 double x = wave.originX + wave.sideX * distance * side;
                 double z = wave.originZ + wave.sideZ * distance * side;
-                double groundY = groundHeight(level, x, z);
+                double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
                 spawnFlameJet(level, boss, x, groundY, z,
                         wave.forwardYaw, wave.damage, gameTime);
             }
@@ -317,12 +317,12 @@ public final class NetheriteMonstrosityEnhancement {
         for (double offset : firstArm) {
             double x = centerX + axisX * offset;
             double z = centerZ + axisZ * offset;
-            positions.add(new JetPosition(x, groundHeight(level, x, z), z, (float) centerAngle));
+            positions.add(new JetPosition(x, groundHeight(level, x, z, boss.getY() + 2.0D), z, (float) centerAngle));
         }
         for (double offset : secondArm) {
             double x = centerX + perpendicularX * offset + axisX * 0.5D;
             double z = centerZ + perpendicularZ * offset + axisZ * 0.5D;
-            positions.add(new JetPosition(x, groundHeight(level, x, z), z, (float) centerAngle));
+            positions.add(new JetPosition(x, groundHeight(level, x, z, boss.getY() + 2.0D), z, (float) centerAngle));
         }
 
         GROUND_JET_SEQUENCES.put(boss.getUUID(),
@@ -398,7 +398,7 @@ public final class NetheriteMonstrosityEnhancement {
             double angle = direction * Math.PI / 4.0D;
             double x = sequence.originX + Math.cos(angle) * sequence.nextDistance;
             double z = sequence.originZ + Math.sin(angle) * sequence.nextDistance;
-            double groundY = groundHeight(level, x, z);
+            double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
             spawnFlamePillarParticle(level, x, groundY + 0.08D, z);
             damagePoint(level, boss, x, groundY, z, 1.15D,
                     0.28F, 10, sequence.damagedTargets);
@@ -411,13 +411,31 @@ public final class NetheriteMonstrosityEnhancement {
         }
     }
 
-    private static double groundHeight(ServerLevel level, double x, double z) {
+    private static double groundHeight(ServerLevel level, double x, double z, double referenceY) {
+        // Search down from the attack's local height instead of using a world-column heightmap.
+        // A heightmap can select the cave roof when the attack is happening underground.
         BlockPos column = BlockPos.containing(x, 0.0D, z);
-        int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                column.getX(), column.getZ());
-        // Heightmap is the first free Y above the top solid surface.
-        // Keep all ground pillars anchored in that air space, never inside the block below.
-        return Math.max(level.getMinBuildHeight() + 1.0D, surfaceY + 0.06D);
+        int startY = Math.min(level.getMaxBuildHeight() - 1,
+                net.minecraft.util.Mth.floor(referenceY + 4.0D));
+        int minY = Math.max(level.getMinBuildHeight(), startY - 48);
+
+        for (int y = startY; y >= minY; y--) {
+            BlockPos supportPos = new BlockPos(column.getX(), y, column.getZ());
+            var support = level.getBlockState(supportPos);
+            if (!support.isFaceSturdy(level, supportPos, net.minecraft.core.Direction.UP)) {
+                continue;
+            }
+
+            double surfaceOffset = support.getCollisionShape(level, supportPos)
+                    .max(net.minecraft.core.Direction.Axis.Y);
+            if (surfaceOffset > 0.0D) {
+                return y + surfaceOffset + 0.025D;
+            }
+        }
+
+        // If no floor is found nearby, keep the effect at the attack's local height
+        // rather than incorrectly placing it on a distant roof or upper terrain surface.
+        return Math.max(level.getMinBuildHeight() + 1.0D, referenceY);
     }
 
     private static void spawnFlamePillarParticle(ServerLevel level, double x, double y, double z) {
@@ -487,9 +505,11 @@ public final class NetheriteMonstrosityEnhancement {
                                     double x, double y, double z,
                                     double radius, float damageScale, int fireSeconds,
                                     Set<UUID> damagedTargets) {
+        // Flame_Jet_Entity's native damage column reaches about 3.5 blocks above its base.
+        // Match that vertical reach and keep the lower edge close to the actual ground surface.
         AABB area = new AABB(
-                x - radius, y - 1.0D, z - radius,
-                x + radius, y + 2.5D, z + radius);
+                x - radius, y - 0.15D, z - radius,
+                x + radius, y + 3.55D, z + radius);
         float damage = (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * damageScale);
 
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area)) {
