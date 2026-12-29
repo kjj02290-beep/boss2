@@ -522,6 +522,20 @@ public final class NetheriteMonstrosityEnhancement {
         return key != null && BOSS_ID.equals(key.toString());
     }
 
+    private static Object invoke(Object object, String methodName) {
+        if (object == null) {
+            return null;
+        }
+        try {
+            Method method = object.getClass().getMethod(methodName);
+            method.setAccessible(true);
+            return method.invoke(object);
+        } catch (Throwable throwable) {
+            reportOnce("invoke-method-" + methodName, throwable);
+            return null;
+        }
+    }
+
     private static int readIntMethod(Object object, String methodName, int fallback) {
         try {
             Method method = object.getClass().getMethod(methodName);
