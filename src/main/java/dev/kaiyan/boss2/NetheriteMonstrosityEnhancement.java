@@ -102,10 +102,10 @@ public final class NetheriteMonstrosityEnhancement {
         }
 
         // State 8 is the shoulder-check charge. Lay a continuous flame trail along its path.
-        if (state == 8 && attackTick == 22) {
+        if (state == 8 && attackTick == 22 && !CHARGE_JET_SEQUENCES.containsKey(boss.getUUID())) {
             beginChargeJetSequence(boss, gameTime);
         }
-        processChargeJetSequence(level, boss, gameTime);
+        processChargeJetSequence(level, boss, gameTime, state, attackTick);
         processGroundJetSequence(level, boss, gameTime);
         processEightDirectionFlames(level, boss, gameTime);
         updatePlayerPositionJets(level, boss, gameTime);
@@ -246,28 +246,38 @@ public final class NetheriteMonstrosityEnhancement {
         double bodyYaw = Math.toRadians(readBodyYaw(boss));
         double forwardYaw = bodyYaw + Math.PI / 2.0D;
         CHARGE_JET_SEQUENCES.put(boss.getUUID(), new ChargeJetSequence(
-                boss.getX(), boss.getZ(), Math.cos(bodyYaw), Math.sin(bodyYaw),
-                Math.cos(forwardYaw), Math.sin(forwardYaw), forwardYaw,
+                Math.cos(bodyYaw), Math.sin(bodyYaw), forwardYaw,
                 readFlameJetDamage(boss), gameTime));
     }
 
-    private static void processChargeJetSequence(ServerLevel level, LivingEntity boss, long gameTime) {
-        ChargeJetSequence sequence = CHARGE_JET_SEQUENCES.get(boss.getUUID());
-        if (sequence == null) {
+    private static void processChargeJetSequence(ServerLevel level, LivingEntity boss,
+                                                  long gameTime, int state, int attackTick) {
+        UUID id = boss.getUUID();
+        ChargeJetSequence sequence = CHARGE_JET_SEQUENCES.get(id);
+        if (state != 8 || attackTick < 22) {
+            CHARGE_JET_SEQUENCES.remove(id);
             return;
         }
-        while (sequence.nextDistance <= 20 && gameTime >= sequence.nextSpawnAt) {
-            double x = sequence.originX + sequence.forwardX * sequence.nextDistance;
-            double z = sequence.originZ + sequence.forwardZ * sequence.nextDistance;
-            double groundY = groundHeight(level, x, z);
-            spawnFlameJet(level, boss, x, groundY, z,
-                    (float) sequence.forwardYaw, sequence.damage, gameTime);
-            sequence.nextDistance++;
-            sequence.nextSpawnAt += 6L; // 0.3 seconds at 20 TPS
+        if (sequence == null) {
+            beginChargeJetSequence(boss, gameTime);
+            sequence = CHARGE_JET_SEQUENCES.get(id);
         }
-        if (sequence.nextDistance > 20) {
-            CHARGE_JET_SEQUENCES.remove(boss.getUUID());
+        if (sequence == null || gameTime < sequence.nextSpawnAt) {
+            return;
         }
+
+        // Like a boat wake: every 0.3 seconds, create a fresh pair of expanding
+        // flame-jet rows at the boss's current position, one row on each side.
+        for (int distance = 1; distance <= 20; distance++) {
+            for (int side : new int[]{-1, 1}) {
+                double x = boss.getX() + sequence.sideX * distance * side;
+                double z = boss.getZ() + sequence.sideZ * distance * side;
+                double groundY = groundHeight(level, x, z);
+                spawnFlameJet(level, boss, x, groundY, z,
+                        (float) sequence.forwardYaw, sequence.damage, gameTime);
+            }
+        }
+        sequence.nextSpawnAt = gameTime + 6L; // 0.3 seconds at 20 TPS
     }
 
     private static void beginGroundJetSequence(ServerLevel level, LivingEntity boss, long gameTime) {
@@ -592,26 +602,16 @@ public final class NetheriteMonstrosityEnhancement {
     }
 
     private static final class ChargeJetSequence {
-        private final double originX;
-        private final double originZ;
         private final double sideX;
         private final double sideZ;
-        private final double forwardX;
-        private final double forwardZ;
         private final double forwardYaw;
         private final double damage;
-        private int nextDistance = 1;
         private long nextSpawnAt;
 
-        private ChargeJetSequence(double originX, double originZ, double sideX, double sideZ,
-                                  double forwardX, double forwardZ, double forwardYaw,
+        private ChargeJetSequence(double sideX, double sideZ, double forwardYaw,
                                   double damage, long gameTime) {
-            this.originX = originX;
-            this.originZ = originZ;
             this.sideX = sideX;
             this.sideZ = sideZ;
-            this.forwardX = forwardX;
-            this.forwardZ = forwardZ;
             this.forwardYaw = forwardYaw;
             this.damage = damage;
             this.nextSpawnAt = gameTime;
