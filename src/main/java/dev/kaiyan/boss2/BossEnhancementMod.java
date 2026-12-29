@@ -58,7 +58,7 @@ public final class BossEnhancementMod {
     private static final DustParticleOptions RAGE_DUST =
             new DustParticleOptions(new Vector3f(0.98F, 0.055F, 0.025F), 1.85F);
     private static final DustParticleOptions MALEDICTUS_WING_MINT =
-            new DustParticleOptions(new Vector3f(0.35F, 1.0F, 0.82F), 1.15F);
+            new DustParticleOptions(new Vector3f(0.78F, 1.0F, 0.96F), 1.45F);
 
     private static final Map<String, Double> CONFIG_CACHE = new HashMap<>();
     private static final Set<String> REPORTED_REFLECTION_ERRORS = new HashSet<>();
@@ -487,37 +487,48 @@ public final class BossEnhancementMod {
         }
 
         private static void drawMaledictusWingOutline(ServerLevel level, LivingEntity boss) {
-            // Follow the outer contour and inner feather ribs of both wings.
+            // The model has two hinged, flat wing sections on each side.
+            // Approximate their fold/flap from synchronized entity ticks and attack state.
             double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
             double sideX = Math.cos(yaw);
             double sideZ = Math.sin(yaw);
             double backX = Math.sin(yaw);
             double backZ = -Math.cos(yaw);
+            int state = getInt(invoke(boss, "getAttackState"), 0);
+            int attackTick = getInt(readField(boss, "attackTicks"), 0);
+            double phase = boss.tickCount * 0.22D + attackTick * 0.035D;
+            double flap = Math.sin(phase) * (state == 8 || state == 9 ? 0.52D : 0.30D);
+            double fold = Math.sin(phase * 0.5D) * 0.22D;
             double baseY = boss.getY() + boss.getBbHeight() * 0.68D;
-            double flap = Math.sin(boss.tickCount * 0.24D) * 0.22D;
 
             for (int wingSide : new int[]{-1, 1}) {
-                // Curved leading edge, from the shoulder to the outer tip.
-                for (int i = 0; i <= 20; i++) {
-                    double t = i / 20.0D;
-                    double span = 0.45D + t * 4.6D;
-                    double lift = Math.sin(t * Math.PI * 0.82D) * 1.65D;
-                    double x = boss.getX() + sideX * span * wingSide + backX * (0.25D + t * 0.8D);
-                    double z = boss.getZ() + sideZ * span * wingSide + backZ * (0.25D + t * 0.8D);
-                    double y = baseY + lift + flap;
+                // Trace the model's broad two-panel silhouette.
+                for (int i = 0; i <= 24; i++) {
+                    double t = i / 24.0D;
+                    double span = 0.35D + t * 5.0D;
+                    double lift = Math.sin(t * Math.PI * 0.82D) * 1.55D;
+                    double panelFold = fold * (0.25D + t);
+                    double x = boss.getX() + sideX * (span * wingSide + panelFold * wingSide)
+                            + backX * (0.18D + t * 0.95D);
+                    double z = boss.getZ() + sideZ * (span * wingSide + panelFold * wingSide)
+                            + backZ * (0.18D + t * 0.95D);
+                    double y = baseY + lift + flap * (0.35D + t * 0.65D);
                     level.sendParticles(MALEDICTUS_WING_MINT, x, y, z,
-                            1, 0.006D, 0.008D, 0.006D, 0.0D);
+                            1, 0.004D, 0.005D, 0.004D, 0.0D);
 
-                    // Inner feather ribs branch from the wing's leading edge.
-                    if (i % 4 == 0) {
-                        for (int feather = 1; feather <= 5; feather++) {
-                            double f = feather / 5.0D;
-                            double featherX = x + sideX * wingSide * f * 0.95D + backX * f * 0.45D;
-                            double featherZ = z + sideZ * wingSide * f * 0.95D + backZ * f * 0.45D;
-                            double featherY = y - f * (0.32D + t * 0.18D);
+                    // Feather-like lines follow the moving panel instead of a fixed outline.
+                    if (i % 2 == 0) {
+                        for (int feather = 1; feather <= 7; feather++) {
+                            double f = feather / 7.0D;
+                            double innerX = x + sideX * wingSide * f * (0.85D + t * 0.20D)
+                                    + backX * f * 0.92D;
+                            double innerZ = z + sideZ * wingSide * f * (0.85D + t * 0.20D)
+                                    + backZ * f * 0.92D;
+                            double innerY = y - f * (0.22D + t * 0.12D)
+                                    + Math.sin(phase + t * 2.0D) * f * 0.10D;
                             level.sendParticles(MALEDICTUS_WING_MINT,
-                                    featherX, featherY, featherZ, 1,
-                                    0.004D, 0.006D, 0.004D, 0.0D);
+                                    innerX, innerY, innerZ, 1,
+                                    0.003D, 0.004D, 0.003D, 0.0D);
                         }
                     }
                 }
