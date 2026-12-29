@@ -266,18 +266,25 @@ public final class NetheriteMonstrosityEnhancement {
             return;
         }
 
-        // Like a boat wake: every 0.3 seconds, create a fresh pair of expanding
-        // flame-jet rows at the boss's current position, one row on each side.
-        for (int distance = 1; distance <= 20; distance++) {
-            for (int side : new int[]{-1, 1}) {
-                double x = boss.getX() + sequence.sideX * distance * side;
-                double z = boss.getZ() + sequence.sideZ * distance * side;
-                double groundY = groundHeight(level, x, z);
-                spawnFlameJet(level, boss, x, groundY, z,
-                        (float) sequence.forwardYaw, sequence.damage, gameTime);
-            }
+        // Emit paired side flames from the innermost point outward.
+        // One pair per tick keeps the sequence ordered and responsive.
+        int distance = sequence.nextDistance;
+        double bodyYaw = Math.toRadians(readBodyYaw(boss));
+        double sideX = Math.cos(bodyYaw);
+        double sideZ = Math.sin(bodyYaw);
+        float forwardYaw = (float) (bodyYaw + Math.PI / 2.0D);
+        for (int side : new int[]{-1, 1}) {
+            double x = boss.getX() + sideX * distance * side;
+            double z = boss.getZ() + sideZ * distance * side;
+            double groundY = groundHeight(level, x, z);
+            spawnFlameJet(level, boss, x, groundY, z,
+                    forwardYaw, sequence.damage, gameTime);
         }
-        sequence.nextSpawnAt = gameTime + 6L; // 0.3 seconds at 20 TPS
+        sequence.nextDistance++;
+        sequence.nextSpawnAt = gameTime + 1L;
+        if (sequence.nextDistance > 20) {
+            CHARGE_JET_SEQUENCES.remove(id);
+        }
     }
 
     private static void beginGroundJetSequence(ServerLevel level, LivingEntity boss, long gameTime) {
@@ -607,6 +614,7 @@ public final class NetheriteMonstrosityEnhancement {
         private final double forwardYaw;
         private final double damage;
         private long nextSpawnAt;
+        private int nextDistance = 1;
 
         private ChargeJetSequence(double sideX, double sideZ, double forwardYaw,
                                   double damage, long gameTime) {
