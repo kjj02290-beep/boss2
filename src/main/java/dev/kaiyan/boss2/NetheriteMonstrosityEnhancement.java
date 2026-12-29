@@ -12,8 +12,11 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.event.entity.living.LivingTickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.slf4j.Logger;
@@ -46,7 +49,12 @@ public final class NetheriteMonstrosityEnhancement {
 
     private static final int CRATER_LIFETIME_TICKS = 15 * 20;
     private static final Map<UUID, CraterField> CRATERS = new HashMap<>();
-    private static final Map<UUID, Long> CHARGE_SIDE_JETS = new HashMap<>();
+    private static final Map<UUID, Long> TRACKED_FLAME_JETS = new HashMap<>();
+    private static final Map<UUID, ChargeJetSequence> CHARGE_JET_SEQUENCES = new HashMap<>();
+    private static final Map<UUID, GroundJetSequence> GROUND_JET_SEQUENCES = new HashMap<>();
+    private static final Map<UUID, Long> NEXT_PLAYER_JET_AT = new HashMap<>();
+    private static final Map<UUID, Long> NATIVE_CIRCLE_JET_SUPPRESS_UNTIL = new HashMap<>();
+    private static final Map<UUID, Long> PENDING_FIRE_TARGETS = new HashMap<>();
     private static final Set<String> REPORTED_ERRORS = new HashSet<>();
 
     private NetheriteMonstrosityEnhancement() {
@@ -67,31 +75,38 @@ public final class NetheriteMonstrosityEnhancement {
         int state = readIntMethod(boss, "getAttackState", 0);
         int attackTick = readIntField(boss, "attackTicks", 0);
 
-        // State 3: the existing forward fissure/shockwave sequence.
-        // Every successful player hit from this slam sequence applies 15 seconds of vanilla fire.
+        // State 3 is the ground-impact beat: retain the fissures and add ten
+        // randomly distributed flame jets, one every half second.
         if (state == 3 && attackTick == 19) {
             spawnForwardFissures(level, boss, 6.0D, 0.18F);
+            beginGroundJetSequence(level, boss, gameTime);
         }
         if (state == 3 && (attackTick == 19 || attackTick == 27 || attackTick == 35)) {
             int pulse = attackTick == 19 ? 1 : attackTick == 27 ? 2 : 3;
             spawnShockwave(level, boss, 2.5D + pulse * 1.6D, 0.22F, 15);
         }
 
-        // State 9: preserve the existing eruption shape and keep its crater field active for 15 seconds.
+        // State 9's native CircleFlameJet creates the old circular/spiral eruption.
+        // Replace those entities with eight straight ground lanes reaching 20 blocks.
         if (state == 9 && attackTick == 9) {
             createPersistentCrater(level, boss);
+            spawnEightDirectionFlames(level, boss);
+            NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.put(boss.getUUID(), gameTime + 100L);
+        }
+        Long suppressUntil = NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.get(boss.getUUID());
+        if (suppressUntil != null && gameTime <= suppressUntil) {
+            removeNativeCircleJets(level, boss);
+        } else if (suppressUntil != null) {
+            NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.remove(boss.getUUID());
         }
 
-        // State 8 is Cataclysm's shoulder-check charge. Add a pair of side flame jets
-        // on the same six impact beats as Cataclysm's native charge animation.
-        if (state == 8 && isChargeJetFrame(attackTick)) {
-            spawnChargeSideJets(level, boss, gameTime);
+        // State 8 is the shoulder-check charge. Spawn ten pairs from the inside out.
+        if (state == 8 && attackTick == 22) {
+            beginChargeJetSequence(boss, gameTime);
         }
-    }
-
-    private static boolean isChargeJetFrame(int attackTick) {
-        return attackTick == 22 || attackTick == 27 || attackTick == 32
-                || attackTick == 37 || attackTick == 42 || attackTick == 47;
+        processChargeJetSequence(level, boss, gameTime);
+        processGroundJetSequence(level, boss, gameTime);
+        updatePlayerPositionJets(level, boss, gameTime);
     }
 
     private static void spawnForwardFissures(ServerLevel level, LivingEntity boss,
@@ -225,24 +240,131 @@ public final class NetheriteMonstrosityEnhancement {
         return false;
     }
 
-    private static void spawnChargeSideJets(ServerLevel level, LivingEntity boss, long gameTime) {
+    private static void beginChargeJetSequence(LivingEntity boss, long gameTime) {
         double bodyYaw = Math.toRadians(readBodyYaw(boss));
         double forwardYaw = bodyYaw + Math.PI / 2.0D;
-        double sideX = Math.cos(bodyYaw);
-        double sideZ = Math.sin(bodyYaw);
-        double forwardX = Math.cos(forwardYaw);
-        double forwardZ = Math.sin(forwardYaw);
+        CHARGE_JET_SEQUENCES.put(boss.getUUID(), new ChargeJetSequence(
+                boss.getX(), boss.getZ(), Math.cos(bodyYaw), Math.sin(bodyYaw),
+                Math.cos(forwardYaw), Math.sin(forwardYaw), forwardYaw,
+                readFlameJetDamage(boss), gameTime));
+    }
+
+    private static void processChargeJetSequence(ServerLevel level, LivingEntity boss, long gameTime) {
+        ChargeJetSequence sequence = CHARGE_JET_SEQUENCES.get(boss.getUUID());
+        if (sequence == null) {
+            return;
+        }
+        while (sequence.nextDistance <= 10 && gameTime >= sequence.nextSpawnAt) {
+            for (int side : new int[]{-1, 1}) {
+                double x = sequence.originX - 0.3D * sequence.forwardX
+                        + sequence.sideX * sequence.nextDistance * side;
+                double z = sequence.originZ - 0.3D * sequence.forwardZ
+                        + sequence.sideZ * sequence.nextDistance * side;
+                double groundY = groundHeight(level, x, z);
+                spawnFlameJet(level, boss, x, groundY, z,
+                        (float) sequence.forwardYaw, sequence.damage, gameTime);
+            }
+            sequence.nextDistance++;
+            sequence.nextSpawnAt += 2L;
+        }
+        if (sequence.nextDistance > 10) {
+            CHARGE_JET_SEQUENCES.remove(boss.getUUID());
+        }
+    }
+
+    private static void beginGroundJetSequence(ServerLevel level, LivingEntity boss, long gameTime) {
+        java.util.concurrent.ThreadLocalRandom random = java.util.concurrent.ThreadLocalRandom.current();
+        List<JetPosition> positions = new ArrayList<>(10);
+        for (int i = 0; i < 10; i++) {
+            double angle = random.nextDouble(Math.PI * 2.0D);
+            double radius = Math.sqrt(random.nextDouble()) * 15.0D;
+            double x = boss.getX() + Math.cos(angle) * radius;
+            double z = boss.getZ() + Math.sin(angle) * radius;
+            positions.add(new JetPosition(x, groundHeight(level, x, z), z, (float) angle));
+        }
+        GROUND_JET_SEQUENCES.put(boss.getUUID(),
+                new GroundJetSequence(positions, readFlameJetDamage(boss), gameTime));
+    }
+
+    private static void processGroundJetSequence(ServerLevel level, LivingEntity boss, long gameTime) {
+        GroundJetSequence sequence = GROUND_JET_SEQUENCES.get(boss.getUUID());
+        if (sequence == null) {
+            return;
+        }
+        while (sequence.nextIndex < sequence.positions.size() && gameTime >= sequence.nextSpawnAt) {
+            JetPosition position = sequence.positions.get(sequence.nextIndex++);
+            spawnFlameJet(level, boss, position.x, position.y, position.z,
+                    position.rotation, sequence.damage, gameTime);
+            sequence.nextSpawnAt += 10L; // 0.5 seconds at 20 TPS
+        }
+        if (sequence.nextIndex >= sequence.positions.size()) {
+            GROUND_JET_SEQUENCES.remove(boss.getUUID());
+        }
+    }
+
+    private static void updatePlayerPositionJets(ServerLevel level, LivingEntity boss, long gameTime) {
+        UUID id = boss.getUUID();
+        if (boss.getHealth() > boss.getMaxHealth() * 0.50F) {
+            NEXT_PLAYER_JET_AT.remove(id);
+            return;
+        }
+        Long next = NEXT_PLAYER_JET_AT.get(id);
+        if (next == null) {
+            NEXT_PLAYER_JET_AT.put(id, gameTime + 300L);
+            return;
+        }
+        if (gameTime < next) {
+            return;
+        }
+
         double damage = readFlameJetDamage(boss);
+        for (Player player : level.players()) {
+            if (!player.isAlive() || player.isSpectator()
+                    || player.distanceToSqr(boss) > 20.0D * 20.0D) {
+                continue;
+            }
+            float rotation = (float) Math.atan2(player.getZ() - boss.getZ(), player.getX() - boss.getX());
+            spawnFlameJet(level, boss, player.getX(), player.getY(), player.getZ(),
+                    rotation, damage, gameTime);
+        }
+        NEXT_PLAYER_JET_AT.put(id, gameTime + 300L);
+    }
 
-        // The ±3.4 lateral placement mirrors Cataclysm's own paired CircleFlameJet offsets.
-        for (int side : new int[]{-1, 1}) {
-            double x = boss.getX() - 0.3D * forwardX + sideX * 3.4D * side;
-            double z = boss.getZ() - 0.3D * forwardZ + sideZ * 3.4D * side;
-            int blockX = BlockPos.containing(x, boss.getY(), z).getX();
-            int blockZ = BlockPos.containing(x, boss.getY(), z).getZ();
-            double groundY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ);
+    private static void spawnEightDirectionFlames(ServerLevel level, LivingEntity boss) {
+        Set<UUID> damagedTargets = new HashSet<>();
+        double baseY = boss.getY();
+        for (int direction = 0; direction < 8; direction++) {
+            double angle = direction * Math.PI / 4.0D;
+            double dx = Math.cos(angle);
+            double dz = Math.sin(angle);
+            for (int step = 1; step <= 20; step++) {
+                double x = boss.getX() + dx * step;
+                double z = boss.getZ() + dz * step;
+                double groundY = groundHeight(level, x, z);
+                level.sendParticles(ParticleTypes.FLAME,
+                        x, groundY + 0.15D, z, 4, 0.18D, 0.08D, 0.18D, 0.012D);
+                level.sendParticles(ParticleTypes.LAVA,
+                        x, groundY + 0.18D, z, 1, 0.06D, 0.04D, 0.06D, 0.0D);
+                damagePoint(level, boss, x, groundY, z, 0.9D,
+                        0.28F, 10, damagedTargets);
+            }
+        }
+    }
 
-            spawnFlameJet(level, boss, x, groundY, z, (float) forwardYaw, damage, gameTime);
+    private static double groundHeight(ServerLevel level, double x, double z) {
+        BlockPos pos = BlockPos.containing(x, 0.0D, z);
+        return level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, pos.getX(), pos.getZ());
+    }
+
+    private static void removeNativeCircleJets(ServerLevel level, LivingEntity boss) {
+        AABB area = boss.getBoundingBox().inflate(22.0D, 5.0D, 22.0D);
+        for (Entity entity : level.getEntitiesOfClass(Entity.class, area)) {
+            if (!isFlameJet(entity) || TRACKED_FLAME_JETS.containsKey(entity.getUUID())) {
+                continue;
+            }
+            if (invoke(entity, "getCaster") == boss) {
+                entity.discard();
+            }
         }
     }
 
@@ -259,8 +381,8 @@ public final class NetheriteMonstrosityEnhancement {
                     level, x, y, z, rotation, 0, (float) damage, boss);
 
             if (instance instanceof Entity jet && level.addFreshEntity(jet)) {
-                // Keep an explicit hit hook for these charge-created jets.
-                CHARGE_SIDE_JETS.put(jet.getUUID(), gameTime + 80L);
+                // Tracked custom jets get the ten-second ignition treatment on hit.
+                TRACKED_FLAME_JETS.put(jet.getUUID(), gameTime + 200L);
             }
         } catch (Throwable throwable) {
             reportOnce("spawn-charge-flame-jet", throwable);
@@ -296,9 +418,8 @@ public final class NetheriteMonstrosityEnhancement {
                     || !damagedTargets.add(target.getUUID())) {
                 continue;
             }
-            if (target.hurt(boss.damageSources().mobAttack(boss), damage)
-                    && target instanceof Player player && fireSeconds > 0) {
-                player.setSecondsOnFire(fireSeconds);
+            if (target.hurt(boss.damageSources().mobAttack(boss), damage) && fireSeconds > 0) {
+                target.setSecondsOnFire(fireSeconds);
             }
         }
     }
@@ -316,8 +437,8 @@ public final class NetheriteMonstrosityEnhancement {
             double distance = Math.sqrt(target.distanceToSqr(boss));
             if (distance >= inner && distance <= radius + thickness
                     && target.hurt(boss.damageSources().mobAttack(boss), damage)
-                    && target instanceof Player player && fireSeconds > 0) {
-                player.setSecondsOnFire(fireSeconds);
+                    && fireSeconds > 0) {
+                target.setSecondsOnFire(fireSeconds);
             }
         }
     }
@@ -325,15 +446,42 @@ public final class NetheriteMonstrosityEnhancement {
     @SubscribeEvent
     public static void onLivingDamage(LivingDamageEvent event) {
         Entity direct = event.getSource().getDirectEntity();
-        Entity attacker = event.getSource().getEntity();
-        if (direct == null || !(attacker instanceof LivingEntity boss)
-                || !isEnhancedBoss(boss)) {
+        if (!isFlameJet(direct) || !TRACKED_FLAME_JETS.containsKey(direct.getUUID())) {
             return;
         }
+        Object caster = invoke(direct, "getCaster");
+        if (caster instanceof LivingEntity boss && isEnhancedBoss(boss)) {
+            // Flame_Jet_Entity applies its native five-second burn after hurt() returns.
+            // Reapply ten seconds on the target's next tick so the native call cannot overwrite it.
+            PENDING_FIRE_TARGETS.put(event.getEntity().getUUID(), boss.level().getGameTime() + 2L);
+        }
+    }
 
-        Long expiry = CHARGE_SIDE_JETS.get(direct.getUUID());
-        if (expiry != null && boss.level().getGameTime() <= expiry) {
-            event.getEntity().setSecondsOnFire(5);
+    @SubscribeEvent
+    public static void onPendingFireTargetTick(LivingTickEvent event) {
+        LivingEntity target = event.getEntity();
+        if (!(target.level() instanceof ServerLevel level)) {
+            return;
+        }
+        Long expiry = PENDING_FIRE_TARGETS.remove(target.getUUID());
+        if (expiry != null && level.getGameTime() <= expiry && target.isAlive()) {
+            target.setSecondsOnFire(10);
+        }
+    }
+
+    @SubscribeEvent
+    public static void suppressNativeCircleJetDamage(LivingHurtEvent event) {
+        Entity direct = event.getSource().getDirectEntity();
+        if (!isFlameJet(direct) || TRACKED_FLAME_JETS.containsKey(direct.getUUID())) {
+            return;
+        }
+        Object caster = invoke(direct, "getCaster");
+        if (!(caster instanceof LivingEntity boss) || !isEnhancedBoss(boss)) {
+            return;
+        }
+        Long until = NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.get(boss.getUUID());
+        if (until != null && boss.level().getGameTime() <= until) {
+            event.setCanceled(true);
         }
     }
 
@@ -341,21 +489,33 @@ public final class NetheriteMonstrosityEnhancement {
     public static void onBossDeath(LivingDeathEvent event) {
         LivingEntity entity = event.getEntity();
         if (isEnhancedBoss(entity)) {
-            CRATERS.remove(entity.getUUID());
+            UUID id = entity.getUUID();
+            CRATERS.remove(id);
+            CHARGE_JET_SEQUENCES.remove(id);
+            GROUND_JET_SEQUENCES.remove(id);
+            NEXT_PLAYER_JET_AT.remove(id);
+            NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.remove(id);
         }
     }
 
     private static void removeExpiredJets(long gameTime) {
-        Iterator<Map.Entry<UUID, Long>> iterator = CHARGE_SIDE_JETS.entrySet().iterator();
+        Iterator<Map.Entry<UUID, Long>> iterator = TRACKED_FLAME_JETS.entrySet().iterator();
         while (iterator.hasNext()) {
             if (iterator.next().getValue() < gameTime) {
                 iterator.remove();
             }
         }
+        PENDING_FIRE_TARGETS.entrySet().removeIf(entry -> entry.getValue() < gameTime);
+    }
+
+    private static boolean isFlameJet(Entity entity) {
+        return entity != null && (entity.getClass().getName().equals(FLAME_JET_CLASS)
+                || entity.getClass().getSimpleName().equals("Flame_Jet_Entity"));
     }
 
     private static boolean isEnhancedBoss(Entity entity) {
-        if (entity == null || !entity.getTags().contains(ENHANCED_TAG)) {
+        if (entity == null || !(entity.getTags().contains(ENHANCED_TAG)
+                || entity.getPersistentData().getBoolean(ENHANCED_TAG))) {
             return false;
         }
         var key = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
@@ -404,6 +564,60 @@ public final class NetheriteMonstrosityEnhancement {
     private static void reportOnce(String key, Throwable throwable) {
         if (REPORTED_ERRORS.add(key)) {
             LOGGER.error("Netherite Monstrosity enhancement could not complete step: " + key, throwable);
+        }
+    }
+
+    private static final class ChargeJetSequence {
+        private final double originX;
+        private final double originZ;
+        private final double sideX;
+        private final double sideZ;
+        private final double forwardX;
+        private final double forwardZ;
+        private final double forwardYaw;
+        private final double damage;
+        private int nextDistance = 1;
+        private long nextSpawnAt;
+
+        private ChargeJetSequence(double originX, double originZ, double sideX, double sideZ,
+                                  double forwardX, double forwardZ, double forwardYaw,
+                                  double damage, long gameTime) {
+            this.originX = originX;
+            this.originZ = originZ;
+            this.sideX = sideX;
+            this.sideZ = sideZ;
+            this.forwardX = forwardX;
+            this.forwardZ = forwardZ;
+            this.forwardYaw = forwardYaw;
+            this.damage = damage;
+            this.nextSpawnAt = gameTime;
+        }
+    }
+
+    private static final class GroundJetSequence {
+        private final List<JetPosition> positions;
+        private final double damage;
+        private int nextIndex;
+        private long nextSpawnAt;
+
+        private GroundJetSequence(List<JetPosition> positions, double damage, long gameTime) {
+            this.positions = positions;
+            this.damage = damage;
+            this.nextSpawnAt = gameTime;
+        }
+    }
+
+    private static final class JetPosition {
+        private final double x;
+        private final double y;
+        private final double z;
+        private final float rotation;
+
+        private JetPosition(double x, double y, double z, float rotation) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.rotation = rotation;
         }
     }
 

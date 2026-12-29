@@ -48,15 +48,15 @@ public final class BossEnhancementMod {
     private static final String SCYLLA_ID = "cataclysm:scylla";
     private static final String MALEDICTUS_ID = "cataclysm:maledictus";
     private static final String NETHERITE_MONSTROSITY_ID = "cataclysm:netherite_monstrosity";
+    private static final String IGNIS_ID = "cataclysm:ignis";
 
     private static final String SCYLLA_WATER_SPEAR =
             "com.github.L_Ender.cataclysm.entity.projectile.Water_Spear_Entity";
     private static final String SCYLLA_LIGHTNING_SPEAR =
             "com.github.L_Ender.cataclysm.entity.projectile.Lightning_Spear_Entity";
     private static final Logger LOGGER = LogUtils.getLogger();
-    // Cataclysm's Maledictus uses a green-teal tone for its native roar effects (26, 158, 130).
     private static final DustParticleOptions RAGE_DUST =
-            new DustParticleOptions(new Vector3f(26.0F / 255.0F, 158.0F / 255.0F, 130.0F / 255.0F), 1.45F);
+            new DustParticleOptions(new Vector3f(0.98F, 0.055F, 0.025F), 1.85F);
 
     private static final Map<String, Double> CONFIG_CACHE = new HashMap<>();
     private static final Set<String> REPORTED_REFLECTION_ERRORS = new HashSet<>();
@@ -90,6 +90,8 @@ public final class BossEnhancementMod {
                 runScylla(level, entity);
             } else if (isEnhanced(entity, NETHERITE_MONSTROSITY_ID)) {
                 runNetheriteMonstrosity(level, entity);
+            } else if (isEnhanced(entity, IGNIS_ID)) {
+                IgnisEnhancement.tick(level, entity);
             }
         }
 
@@ -103,12 +105,28 @@ public final class BossEnhancementMod {
             if (attacker == null && direct instanceof Projectile projectile) {
                 attacker = projectile.getOwner();
             }
+            if (attacker == null && direct != null) {
+                Object caster = invoke(direct, "getCaster");
+                if (caster instanceof Entity entity) {
+                    attacker = entity;
+                }
+            }
             if (!isEnhanced(attacker, MALEDICTUS_ID)
-                    || !(attacker instanceof LivingEntity boss)
-                    || getInt(invoke(boss, "getRageMeter"), 0) < 5) {
+                    || !(attacker instanceof LivingEntity boss)) {
                 return;
             }
-            applyBlazingBrand(event.getEntity());
+
+            String directName = direct == null ? "" : direct.getClass().getSimpleName();
+            if (directName.equals("Phantom_Halberd_Entity")
+                    || directName.equals("Phantom_Axe_Entity")) {
+                // This event occurs after armor/resistance mitigation, so one health
+                // point here is exactly half a heart regardless of armor.
+                event.setAmount(1.0F);
+            }
+
+            if (getInt(invoke(boss, "getRageMeter"), 0) >= 5) {
+                applyBlazingBrand(event.getEntity());
+            }
         }
 
         private static void applyBlazingBrand(LivingEntity target) {
@@ -407,26 +425,24 @@ public final class BossEnhancementMod {
         }
 
         private static void drawRageAura(ServerLevel level, LivingEntity boss) {
-            // Server-side wing anchors: the model's wings extend to both sides of
-            // the upper back. These moving points follow the boss's body rotation.
-            double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
-            double sideX = Math.cos(yaw);
-            double sideZ = Math.sin(yaw);
-            double forwardX = -Math.sin(yaw);
-            double forwardZ = Math.cos(yaw);
-            double baseY = boss.getY() + boss.getBbHeight() * 0.70D;
-            double pulse = Math.sin(boss.tickCount * 0.18D) * 0.16D;
-
-            for (int side : new int[]{-1, 1}) {
-                for (int i = 0; i < 9; i++) {
-                    double progress = i / 8.0D;
-                    double distance = 0.55D + progress * 4.45D;
-                    double featherArc = Math.sin(progress * Math.PI) * 0.62D;
-                    double flutter = Math.sin(boss.tickCount * 0.20D + i * 0.58D + side) * 0.18D;
-                    double x = boss.getX() + sideX * distance * side - forwardX * 0.18D;
-                    double z = boss.getZ() + sideZ * distance * side - forwardZ * 0.18D;
-                    double y = baseY + featherArc + pulse + flutter;
+            // Two large red oval rings cross through the boss and rotate over time.
+            double rotation = boss.tickCount * 0.045D;
+            double baseY = boss.getY() + boss.getBbHeight() * 0.52D;
+            double pulse = Math.sin(boss.tickCount * 0.16D) * 0.18D;
+            for (int ring = 0; ring < 2; ring++) {
+                double plane = rotation + ring * Math.PI / 2.0D;
+                for (int i = 0; i < 48; i++) {
+                    double angle = Math.PI * 2.0D * i / 48.0D;
+                    double horizontal = Math.cos(angle) * 3.6D;
+                    double vertical = Math.sin(angle) * 2.35D;
+                    double x = boss.getX() + Math.cos(plane) * horizontal;
+                    double z = boss.getZ() + Math.sin(plane) * horizontal;
+                    double y = baseY + vertical + pulse;
                     level.sendParticles(RAGE_DUST, x, y, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+                    if (i % 3 == 0) {
+                        level.sendParticles(net.minecraft.core.particles.ParticleTypes.FLAME,
+                                x, y, z, 1, 0.025D, 0.035D, 0.025D, 0.004D);
+                    }
                 }
             }
         }
