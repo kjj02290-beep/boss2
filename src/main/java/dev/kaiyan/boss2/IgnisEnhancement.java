@@ -196,28 +196,33 @@ public final class IgnisEnhancement {
         double flutter = Math.sin(boss.tickCount * 0.22D) * 0.18D;
 
         for (int side : new int[]{-1, 1}) {
-            for (int i = 0; i <= 16; i++) {
-                double progress = i / 16.0D;
+            // Preserve the existing outline and fill the interior, not the wing thickness.
+            for (int row = 0; row <= 8; row++) {
+                double progress = row / 8.0D;
                 double lateral = 0.45D + progress * 4.7D;
                 double arch = Math.sin(progress * Math.PI) * 2.0D;
-                double x = boss.getX() + sideX * lateral * side + backX * (0.35D + progress * 0.75D);
-                double z = boss.getZ() + sideZ * lateral * side + backZ * (0.35D + progress * 0.75D);
+                double x = boss.getX() + sideX * lateral * side
+                        + backX * (0.35D + progress * 0.75D);
+                double z = boss.getZ() + sideZ * lateral * side
+                        + backZ * (0.35D + progress * 0.75D);
                 double y = baseY + arch + flutter;
 
                 level.sendParticles(WING_DUST, x, y, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
                 level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, x, y, z,
                         2, 0.035D, 0.045D, 0.035D, 0.006D);
 
-                if (i % 2 == 0) {
-                    for (int feather = 1; feather <= 6; feather++) {
-                        double f = feather / 6.0D;
-                        double featherX = x + sideX * side * f * 0.85D + backX * f * 0.55D;
-                        double featherZ = z + sideZ * side * f * 0.85D + backZ * f * 0.55D;
-                        double featherY = y + f * (0.25D + progress * 0.25D);
-                        level.sendParticles(WING_DUST, featherX, featherY, featherZ,
-                                1, 0.008D, 0.008D, 0.008D, 0.0D);
+                // Parallel feather rows spread across the inner membrane.
+                for (int feather = 1; feather <= 5; feather++) {
+                    double f = feather / 5.0D;
+                    double fillX = x + sideX * side * f * 0.72D + backX * f * 0.95D;
+                    double fillZ = z + sideZ * side * f * 0.72D + backZ * f * 0.95D;
+                    double fillY = y + f * (0.16D + progress * 0.18D);
+                    level.sendParticles(WING_DUST, fillX, fillY, fillZ,
+                            1, 0.006D, 0.006D, 0.006D, 0.0D);
+                    if ((row + feather) % 2 == 0) {
                         level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,
-                                featherX, featherY, featherZ, 2, 0.035D, 0.04D, 0.035D, 0.006D);
+                                fillX, fillY, fillZ, 1,
+                                0.025D, 0.03D, 0.025D, 0.004D);
                     }
                 }
             }
