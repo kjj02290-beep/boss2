@@ -164,10 +164,7 @@ public final class NetheriteMonstrosityEnhancement {
             double distance = 2.0D + (i % 4) * 1.35D;
             double x = boss.getX() + Math.cos(angle) * distance;
             double z = boss.getZ() + Math.sin(angle) * distance;
-            double groundY = level.getHeight(
-                    Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                    BlockPos.containing(x, boss.getY(), z).getX(),
-                    BlockPos.containing(x, boss.getY(), z).getZ());
+            double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
 
             points.add(new CraterPoint(x, groundY, z));
 
