@@ -7,7 +7,7 @@ modId="boss2"
 version="${file.jarVersion}"
 displayName="Cataclysm Boss Enhancement"
 description='''
-NBT-tag-gated enhancements for Scylla and Maledictus in Cataclysm 1.20.1.
+NBT-tag-gated enhancements for Netherite Monstrosity, Scylla, and Maledictus in Cataclysm 1.20.1.
 '''
 
 [[dependencies.boss2]]
