@@ -143,37 +143,36 @@ public final class IgnisEnhancement {
         Iterator<SlashWave> iterator = waves.iterator();
         while (iterator.hasNext()) {
             SlashWave wave = iterator.next();
-            wave.distance += 0.8D;
-            double progress = Math.min(1.0D, wave.distance / 15.0D);
+            wave.distance += 0.55D;
             Vec3 side = new Vec3(-wave.direction.z, 0.0D, wave.direction.x);
-            // A single curved ")"-shaped trail rather than three straight projectile lanes.
-            double curve = Math.sin(progress * Math.PI) * 1.9D;
-            Vec3 center = wave.origin.add(wave.direction.scale(wave.distance)).add(side.scale(curve));
+            double radius = 3.0D;
+            // A horizontal half-circle opens left-to-right and advances forward as one wave.
+            for (int segment = 0; segment <= 18; segment++) {
+                double angle = Math.PI * segment / 18.0D;
+                double lateral = Math.cos(angle) * radius;
+                double forwardBulge = Math.sin(angle) * radius;
+                Vec3 point = wave.origin
+                        .add(wave.direction.scale(wave.distance + forwardBulge))
+                        .add(side.scale(lateral));
 
-            level.sendParticles(wave.color, center.x, center.y, center.z,
-                    5, 0.10D, 0.08D, 0.10D, 0.0D);
-            level.sendParticles(wave.soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
-                    center.x, center.y, center.z, 2,
-                    0.06D, 0.07D, 0.06D, 0.005D);
-
-            // Colored particles are distributed across the arc so the curved shape stays visible.
-            for (int strand = -2; strand <= 2; strand++) {
-                Vec3 point = center.add(side.scale(strand * 0.22D));
                 level.sendParticles(wave.color, point.x, point.y, point.z,
-                        1, 0.015D, 0.015D, 0.015D, 0.0D);
-            }
+                        2, 0.035D, 0.035D, 0.035D, 0.0D);
+                level.sendParticles(wave.soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
+                        point.x, point.y, point.z, 1,
+                        0.025D, 0.035D, 0.025D, 0.002D);
 
-            AABB hitBox = new AABB(center.x - 1.35D, center.y - 0.9D, center.z - 1.35D,
-                    center.x + 1.35D, center.y + 0.9D, center.z + 1.35D);
-            for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, hitBox)) {
-                if (target == boss || !target.isAlive() || boss.isAlliedTo(target)
-                        || !wave.hitTargets.add(target.getUUID())) {
-                    continue;
-                }
-                if (target.hurt(boss.damageSources().mobAttack(boss), wave.damage)) {
-                    level.sendParticles(wave.soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
-                            target.getX(), target.getY() + target.getBbHeight() * 0.5D, target.getZ(),
-                            8, 0.18D, 0.20D, 0.18D, 0.025D);
+                AABB hitBox = new AABB(point.x - 0.65D, point.y - 0.8D, point.z - 0.65D,
+                        point.x + 0.65D, point.y + 0.8D, point.z + 0.65D);
+                for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, hitBox)) {
+                    if (target == boss || !target.isAlive() || boss.isAlliedTo(target)
+                            || !wave.hitTargets.add(target.getUUID())) {
+                        continue;
+                    }
+                    if (target.hurt(boss.damageSources().mobAttack(boss), wave.damage)) {
+                        level.sendParticles(wave.soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
+                                target.getX(), target.getY() + target.getBbHeight() * 0.5D, target.getZ(),
+                                8, 0.18D, 0.20D, 0.18D, 0.025D);
+                    }
                 }
             }
 
