@@ -253,9 +253,9 @@ public final class BossEnhancementMod {
                 }
             }
 
-            // The vortex expands visually from the impact point to a 30-block radius.
+            // The phantom-axe spiral expands to a 40-block diameter (20-block radius).
             // The area damage is applied once at the finisher impact, not per particle tick.
-            for (int ring = 1; ring <= 30; ring++) {
+            for (int ring = 1; ring <= 20; ring++) {
                 double radius = ring;
                 for (int point = 0; point < 32; point++) {
                     double angle = point * (Math.PI * 2.0D / 32.0D)
@@ -269,6 +269,8 @@ public final class BossEnhancementMod {
                     if (point % 4 == 0) {
                         level.sendParticles(net.minecraft.core.particles.ParticleTypes.REVERSE_PORTAL,
                                 x, y + 0.08D, z, 1, 0.03D, 0.04D, 0.03D, 0.0D);
+                        level.sendParticles(net.minecraft.core.particles.ParticleTypes.SWEEP_ATTACK,
+                                x, y + 0.16D, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
                     }
                 }
             }
@@ -480,24 +482,20 @@ public final class BossEnhancementMod {
         }
 
         private static void drawRageAura(ServerLevel level, LivingEntity boss) {
-            // Two large red oval rings cross through the boss and rotate over time.
-            double rotation = boss.tickCount * 0.045D;
-            double baseY = boss.getY() + boss.getBbHeight() * 0.52D;
-            double pulse = Math.sin(boss.tickCount * 0.16D) * 0.18D;
-            for (int ring = 0; ring < 2; ring++) {
-                double plane = rotation + ring * Math.PI / 2.0D;
-                for (int i = 0; i < 48; i++) {
-                    double angle = Math.PI * 2.0D * i / 48.0D;
-                    double horizontal = Math.cos(angle) * 3.6D;
-                    double vertical = Math.sin(angle) * 2.35D;
-                    double x = boss.getX() + Math.cos(plane) * horizontal;
-                    double z = boss.getZ() + Math.sin(plane) * horizontal;
-                    double y = baseY + vertical + pulse;
-                    level.sendParticles(RAGE_DUST, x, y, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-                    if (i % 3 == 0) {
-                        level.sendParticles(net.minecraft.core.particles.ParticleTypes.FLAME,
-                                x, y, z, 1, 0.025D, 0.035D, 0.025D, 0.004D);
-                    }
+            // A restrained red flame flicker hugs the body instead of a large external aura.
+            double baseY = boss.getY() + 0.15D;
+            double height = Math.max(1.0D, boss.getBbHeight() * 0.9D);
+            for (int i = 0; i < 8; i++) {
+                double angle = (i / 8.0D) * Math.PI * 2.0D + boss.tickCount * 0.035D;
+                double radius = Math.max(0.45D, boss.getBbWidth() * 0.38D);
+                double x = boss.getX() + Math.cos(angle) * radius;
+                double z = boss.getZ() + Math.sin(angle) * radius;
+                double y = baseY + ((i * 3 + boss.tickCount) % 10) / 10.0D * height;
+                level.sendParticles(net.minecraft.core.particles.ParticleTypes.FLAME,
+                        x, y, z, 1, 0.025D, 0.045D, 0.025D, 0.003D);
+                if (i % 2 == 0) {
+                    level.sendParticles(RAGE_DUST, x, y, z, 1,
+                            0.015D, 0.025D, 0.015D, 0.0D);
                 }
             }
         }
