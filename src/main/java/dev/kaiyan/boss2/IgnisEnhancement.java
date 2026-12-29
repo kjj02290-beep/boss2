@@ -4,8 +4,6 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -38,9 +36,10 @@ import java.util.UUID;
 public final class IgnisEnhancement {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String BOSS_ID = "cataclysm:ignis";
-    private static final ResourceLocation AXE_BLADE_ID = new ResourceLocation("cataclysm", "axe_blade");
     private static final DustParticleOptions SLASH_DUST =
-            new DustParticleOptions(new Vector3f(0.95F, 0.12F, 0.025F), 1.65F);
+            new DustParticleOptions(new Vector3f(1.0F, 0.08F, 0.025F), 1.8F);
+    private static final DustParticleOptions BLUE_SLASH_DUST =
+            new DustParticleOptions(new Vector3f(0.12F, 0.55F, 1.0F), 1.8F);
     private static final DustParticleOptions WING_DUST =
             new DustParticleOptions(new Vector3f(1.0F, 0.20F, 0.035F), 1.8F);
 
@@ -110,7 +109,7 @@ public final class IgnisEnhancement {
                     if (!key.equals(LAST_HIT_FRAME.get(boss.getUUID()))) {
                         LAST_HIT_FRAME.put(boss.getUUID(), key);
                         if (!animation.toUpperCase(java.util.Locale.ROOT).contains("SHIELD")) {
-                            createSlashWave(level, boss, phase >= 2);
+                            createSlashWave(level, boss, phase);
                         }
                     }
                     break;
@@ -121,25 +120,18 @@ public final class IgnisEnhancement {
         processSlashWaves(level, boss);
     }
 
-    private static void createSlashWave(ServerLevel level, LivingEntity boss, boolean soulFlame) {
+    private static void createSlashWave(ServerLevel level, LivingEntity boss, int phase) {
         double yaw = Math.toRadians(readBodyYaw(boss)) + Math.PI / 2.0D;
         Vec3 direction = new Vec3(Math.cos(yaw), 0.0D, Math.sin(yaw)).normalize();
         Vec3 origin = new Vec3(boss.getX(), boss.getY() + Math.max(1.1D, boss.getBbHeight() * 0.42D),
                 boss.getZ()).add(direction.scale(1.4D));
 
-        float spread = (float) Math.toRadians(11.0D);
+        boolean soulFlame = phase > 0; // Cataclysm phase 0 is phase one; phases 1-2 are phases two and three.
+        DustParticleOptions color = soulFlame ? BLUE_SLASH_DUST : SLASH_DUST;
         float damage = Math.max(1.0F,
                 (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * 0.55D));
-        List<SlashWave> waves = ACTIVE_WAVES.computeIfAbsent(
-                boss.getUUID(), ignored -> new ArrayList<>());
-        for (int lane = -1; lane <= 1; lane++) {
-            double angle = lane * spread;
-            Vec3 fanDirection = new Vec3(
-                    direction.x * Math.cos(angle) - direction.z * Math.sin(angle),
-                    0.0D,
-                    direction.x * Math.sin(angle) + direction.z * Math.cos(angle)).normalize();
-            waves.add(new SlashWave(origin, fanDirection, soulFlame, damage));
-        }
+        ACTIVE_WAVES.computeIfAbsent(boss.getUUID(), ignored -> new ArrayList<>())
+                .add(new SlashWave(origin, direction, soulFlame, color, damage));
     }
 
     private static void processSlashWaves(ServerLevel level, LivingEntity boss) {
@@ -151,19 +143,28 @@ public final class IgnisEnhancement {
         Iterator<SlashWave> iterator = waves.iterator();
         while (iterator.hasNext()) {
             SlashWave wave = iterator.next();
-            wave.distance += 1.0D;
-            Vec3 center = wave.origin.add(wave.direction.scale(wave.distance));
+            wave.distance += 0.8D;
+            double progress = Math.min(1.0D, wave.distance / 15.0D);
             Vec3 side = new Vec3(-wave.direction.z, 0.0D, wave.direction.x);
+            // A single curved ")"-shaped trail rather than three straight projectile lanes.
+            double curve = Math.sin(progress * Math.PI) * 1.9D;
+            Vec3 center = wave.origin.add(wave.direction.scale(wave.distance)).add(side.scale(curve));
 
-            SimpleParticleType axeBlade = getAxeBladeParticle();
-            if (axeBlade != null) {
-                level.sendParticles(axeBlade, center.x, center.y, center.z,
-                        1, 0.025D, 0.025D, 0.025D, 0.0D);
+            level.sendParticles(wave.color, center.x, center.y, center.z,
+                    5, 0.10D, 0.08D, 0.10D, 0.0D);
+            level.sendParticles(wave.soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
+                    center.x, center.y, center.z, 2,
+                    0.06D, 0.07D, 0.06D, 0.005D);
+
+            // Colored particles are distributed across the arc so the curved shape stays visible.
+            for (int strand = -2; strand <= 2; strand++) {
+                Vec3 point = center.add(side.scale(strand * 0.22D));
+                level.sendParticles(wave.color, point.x, point.y, point.z,
+                        1, 0.015D, 0.015D, 0.015D, 0.0D);
             }
 
-            // Five-block-wide crescent sweep collision envelope.
-            AABB hitBox = new AABB(center.x - 2.5D, center.y - 1.0D, center.z - 2.5D,
-                    center.x + 2.5D, center.y + 1.0D, center.z + 2.5D);
+            AABB hitBox = new AABB(center.x - 1.35D, center.y - 0.9D, center.z - 1.35D,
+                    center.x + 1.35D, center.y + 0.9D, center.z + 1.35D);
             for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, hitBox)) {
                 if (target == boss || !target.isAlive() || boss.isAlliedTo(target)
                         || !wave.hitTargets.add(target.getUUID())) {
@@ -212,11 +213,11 @@ public final class IgnisEnhancement {
                         2, 0.035D, 0.045D, 0.035D, 0.006D);
 
                 // Parallel feather rows spread across the inner membrane.
-                for (int feather = 1; feather <= 5; feather++) {
-                    double f = feather / 5.0D;
-                    double fillX = x + sideX * side * f * 0.72D + backX * f * 0.95D;
-                    double fillZ = z + sideZ * side * f * 0.72D + backZ * f * 0.95D;
-                    double fillY = y + f * (0.16D + progress * 0.18D);
+                for (int feather = 1; feather <= 9; feather++) {
+                    double f = feather / 9.0D;
+                    double fillX = x + sideX * side * f * 1.15D + backX * f * 1.35D;
+                    double fillZ = z + sideZ * side * f * 1.15D + backZ * f * 1.35D;
+                    double fillY = y + f * (0.20D + progress * 0.26D);
                     level.sendParticles(WING_DUST, fillX, fillY, fillZ,
                             1, 0.006D, 0.006D, 0.006D, 0.0D);
                     if ((row + feather) % 2 == 0) {
@@ -307,20 +308,6 @@ public final class IgnisEnhancement {
         }
     }
 
-    private static SimpleParticleType getAxeBladeParticle() {
-        try {
-            var particle = BuiltInRegistries.PARTICLE_TYPE.get(AXE_BLADE_ID);
-            if (particle instanceof SimpleParticleType simple) {
-                return simple;
-            }
-            reportOnce("axe-blade-particle-type", new IllegalStateException(
-                    "cataclysm:axe_blade is not registered as a SimpleParticleType"));
-        } catch (Throwable throwable) {
-            reportOnce("axe-blade-particle-lookup", throwable);
-        }
-        return null;
-    }
-
     private static void reportOnce(String key, Throwable throwable) {
         if (REPORTED_ERRORS.add(key)) {
             LOGGER.error("[Ignis Enhancement] " + key, throwable);
@@ -331,14 +318,17 @@ public final class IgnisEnhancement {
         private final Vec3 origin;
         private final Vec3 direction;
         private final boolean soulFlame;
+        private final DustParticleOptions color;
         private final float damage;
         private final Set<UUID> hitTargets = new HashSet<>();
         private double distance;
 
-        private SlashWave(Vec3 origin, Vec3 direction, boolean soulFlame, float damage) {
+        private SlashWave(Vec3 origin, Vec3 direction, boolean soulFlame,
+                          DustParticleOptions color, float damage) {
             this.origin = origin;
             this.direction = direction;
             this.soulFlame = soulFlame;
+            this.color = color;
             this.damage = damage;
         }
     }
