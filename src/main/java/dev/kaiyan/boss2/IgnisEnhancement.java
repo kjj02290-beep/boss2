@@ -4,6 +4,8 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -36,6 +38,7 @@ import java.util.UUID;
 public final class IgnisEnhancement {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String BOSS_ID = "cataclysm:ignis";
+    private static final ResourceLocation AXE_BLADE_ID = new ResourceLocation("cataclysm", "axe_blade");
     private static final DustParticleOptions SLASH_DUST =
             new DustParticleOptions(new Vector3f(0.95F, 0.12F, 0.025F), 1.65F);
     private static final DustParticleOptions WING_DUST =
@@ -106,7 +109,9 @@ public final class IgnisEnhancement {
                     String key = animation + ":" + frame + ":" + (boss.tickCount - animationTick);
                     if (!key.equals(LAST_HIT_FRAME.get(boss.getUUID()))) {
                         LAST_HIT_FRAME.put(boss.getUUID(), key);
-                        createSlashWave(level, boss, phase >= 2);
+                        if (!animation.toUpperCase(java.util.Locale.ROOT).contains("SHIELD")) {
+                            createSlashWave(level, boss, phase >= 2);
+                        }
                     }
                     break;
                 }
@@ -122,11 +127,19 @@ public final class IgnisEnhancement {
         Vec3 origin = new Vec3(boss.getX(), boss.getY() + Math.max(1.1D, boss.getBbHeight() * 0.42D),
                 boss.getZ()).add(direction.scale(1.4D));
 
-        ACTIVE_WAVES.computeIfAbsent(boss.getUUID(), ignored -> new ArrayList<>())
-                .add(new SlashWave(origin, direction, soulFlame,
-                        Math.max(1.0F, (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * 0.55D))));
-        level.sendParticles(soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
-                origin.x, origin.y, origin.z, 10, 0.25D, 0.22D, 0.25D, 0.02D);
+        float spread = (float) Math.toRadians(11.0D);
+        float damage = Math.max(1.0F,
+                (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * 0.55D));
+        List<SlashWave> waves = ACTIVE_WAVES.computeIfAbsent(
+                boss.getUUID(), ignored -> new ArrayList<>());
+        for (int lane = -1; lane <= 1; lane++) {
+            double angle = lane * spread;
+            Vec3 fanDirection = new Vec3(
+                    direction.x * Math.cos(angle) - direction.z * Math.sin(angle),
+                    0.0D,
+                    direction.x * Math.sin(angle) + direction.z * Math.cos(angle)).normalize();
+            waves.add(new SlashWave(origin, fanDirection, soulFlame, damage));
+        }
     }
 
     private static void processSlashWaves(ServerLevel level, LivingEntity boss) {
@@ -142,16 +155,10 @@ public final class IgnisEnhancement {
             Vec3 center = wave.origin.add(wave.direction.scale(wave.distance));
             Vec3 side = new Vec3(-wave.direction.z, 0.0D, wave.direction.x);
 
-            for (int lane = -5; lane <= 5; lane++) {
-                Vec3 point = center.add(side.scale(lane * 0.5D));
-                level.sendParticles(wave.soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
-                        point.x, point.y, point.z, 3, 0.10D, 0.10D, 0.10D, 0.012D);
-                level.sendParticles(SLASH_DUST, point.x, point.y, point.z,
+            SimpleParticleType axeBlade = getAxeBladeParticle();
+            if (axeBlade != null) {
+                level.sendParticles(axeBlade, center.x, center.y, center.z,
                         1, 0.025D, 0.025D, 0.025D, 0.0D);
-            }
-            if (wave.distance == 1.0D || wave.distance % 3.0D == 0.0D) {
-                level.sendParticles(ParticleTypes.SWEEP_ATTACK,
-                        center.x, center.y, center.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
             }
 
             // Five-block-wide crescent sweep collision envelope.
@@ -202,13 +209,15 @@ public final class IgnisEnhancement {
                         2, 0.035D, 0.045D, 0.035D, 0.006D);
 
                 if (i % 2 == 0) {
-                    for (int feather = 1; feather <= 3; feather++) {
-                        double f = feather / 3.0D;
+                    for (int feather = 1; feather <= 6; feather++) {
+                        double f = feather / 6.0D;
                         double featherX = x + sideX * side * f * 0.85D + backX * f * 0.55D;
                         double featherZ = z + sideZ * side * f * 0.85D + backZ * f * 0.55D;
                         double featherY = y + f * (0.25D + progress * 0.25D);
+                        level.sendParticles(WING_DUST, featherX, featherY, featherZ,
+                                1, 0.008D, 0.008D, 0.008D, 0.0D);
                         level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,
-                                featherX, featherY, featherZ, 1, 0.025D, 0.03D, 0.025D, 0.004D);
+                                featherX, featherY, featherZ, 2, 0.035D, 0.04D, 0.035D, 0.006D);
                     }
                 }
             }
@@ -291,6 +300,20 @@ public final class IgnisEnhancement {
             reportOnce("invoke-" + name, throwable);
             return null;
         }
+    }
+
+    private static SimpleParticleType getAxeBladeParticle() {
+        try {
+            var particle = BuiltInRegistries.PARTICLE_TYPE.get(AXE_BLADE_ID);
+            if (particle instanceof SimpleParticleType simple) {
+                return simple;
+            }
+            reportOnce("axe-blade-particle-type", new IllegalStateException(
+                    "cataclysm:axe_blade is not registered as a SimpleParticleType"));
+        } catch (Throwable throwable) {
+            reportOnce("axe-blade-particle-lookup", throwable);
+        }
+        return null;
     }
 
     private static void reportOnce(String key, Throwable throwable) {
