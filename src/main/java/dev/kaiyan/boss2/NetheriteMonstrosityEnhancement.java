@@ -415,8 +415,12 @@ public final class NetheriteMonstrosityEnhancement {
     }
 
     private static double groundHeight(ServerLevel level, double x, double z) {
-        BlockPos pos = BlockPos.containing(x, 0.0D, z);
-        return level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, pos.getX(), pos.getZ());
+        BlockPos column = BlockPos.containing(x, 0.0D, z);
+        int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                column.getX(), column.getZ());
+        // Heightmap is the first free Y above the top solid surface.
+        // Keep all ground pillars anchored in that air space, never inside the block below.
+        return Math.max(level.getMinBuildHeight() + 1.0D, surfaceY + 0.06D);
     }
 
     private static void spawnFlamePillarParticle(ServerLevel level, double x, double y, double z) {
