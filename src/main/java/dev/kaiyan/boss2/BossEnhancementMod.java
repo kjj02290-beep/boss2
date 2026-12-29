@@ -532,7 +532,7 @@ public final class BossEnhancementMod {
 
                         level.sendParticles(MALEDICTUS_WING_MINT, x, y, z,
                                 1, 0.002D, 0.003D, 0.002D, 0.0D);
-                        if (rib == 0 || rib == 10 || (spanStep + rib) % 4 == 0) {
+                        if (rib == 2 || rib == 8 || (spanStep + rib) % 4 == 0) {
                             level.sendParticles(net.minecraft.core.particles.ParticleTypes.SOUL_FIRE_FLAME,
                                     x, y, z, 1, 0.008D, 0.012D, 0.008D, 0.0D);
                         }
