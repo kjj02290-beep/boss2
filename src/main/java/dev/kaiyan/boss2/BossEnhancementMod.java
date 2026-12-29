@@ -63,6 +63,7 @@ public final class BossEnhancementMod {
 
     private static final Map<UUID, Deque<HalberdLine>> HALBERD_LINES = new HashMap<>();
     private static final Map<UUID, String> LAST_MELEE_TRIGGER = new HashMap<>();
+    private static final Map<UUID, String> LAST_GRAB_VORTEX_TRIGGER = new HashMap<>();
     private static final Map<UUID, Boolean> MALEDICTUS_FULL_STACK_ULTIMATE = new HashMap<>();
     private static final Set<UUID> MALEDICTUS_ULTIMATE_HEALED = new HashSet<>();
     private static final Map<UUID, Long> LAST_SCYLLA_FAN_TRIGGER = new HashMap<>();
@@ -227,7 +228,56 @@ public final class BossEnhancementMod {
             }
             processHalberdLines(boss, gameTime);
 
+            // Grab finisher: retain the visual vortex, but resolve one fixed
+            // 10-heart area hit for nearby players except the player being held.
+            if (state == 33 && attackTick == 2) {
+                String vortexKey = (boss.tickCount - attackTick) + ":grab-vortex";
+                if (!vortexKey.equals(LAST_GRAB_VORTEX_TRIGGER.get(bossId))) {
+                    LAST_GRAB_VORTEX_TRIGGER.put(bossId, vortexKey);
+                    spawnGrabVortex(level, boss);
+                }
+            }
             handleGrabSequence(level, boss, state, attackTick);
+        }
+
+        private static void spawnGrabVortex(ServerLevel level, LivingEntity boss) {
+            Set<UUID> heldPlayers = new HashSet<>();
+            for (Entity passenger : boss.getPassengers()) {
+                if (passenger instanceof Player) {
+                    heldPlayers.add(passenger.getUUID());
+                }
+            }
+
+            // The vortex expands visually from the impact point to a 30-block radius.
+            // The area damage is applied once at the finisher impact, not per particle tick.
+            for (int ring = 1; ring <= 30; ring++) {
+                double radius = ring;
+                for (int point = 0; point < 32; point++) {
+                    double angle = point * (Math.PI * 2.0D / 32.0D)
+                            + ring * 0.22D;
+                    double x = boss.getX() + Math.cos(angle) * radius;
+                    double z = boss.getZ() + Math.sin(angle) * radius;
+                    double y = boss.getY() + 0.18D + (ring % 3) * 0.08D;
+                    level.sendParticles(new DustParticleOptions(
+                                    new Vector3f(0.42F, 0.12F, 0.72F), 1.25F),
+                            x, y, z, 1, 0.025D, 0.02D, 0.025D, 0.0D);
+                    if (point % 4 == 0) {
+                        level.sendParticles(net.minecraft.core.particles.ParticleTypes.REVERSE_PORTAL,
+                                x, y + 0.08D, z, 1, 0.03D, 0.04D, 0.03D, 0.0D);
+                    }
+                }
+            }
+
+            double radiusSqr = 30.0D * 30.0D;
+            for (Player player : level.players()) {
+                if (!player.isAlive() || player.isSpectator() || player.isCreative()
+                        || heldPlayers.contains(player.getUUID())
+                        || player.distanceToSqr(boss.getX(), boss.getY(), boss.getZ()) > radiusSqr) {
+                    continue;
+                }
+                // Magic damage bypasses ordinary armor; 20 health points = 10 hearts.
+                player.hurt(boss.damageSources().magic(), 20.0F);
+            }
         }
 
         private static boolean isMaledictusMeleeFrame(int state, int tick) {
