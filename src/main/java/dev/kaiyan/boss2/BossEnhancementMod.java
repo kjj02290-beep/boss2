@@ -57,6 +57,8 @@ public final class BossEnhancementMod {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final DustParticleOptions RAGE_DUST =
             new DustParticleOptions(new Vector3f(0.98F, 0.055F, 0.025F), 1.85F);
+    private static final DustParticleOptions MALEDICTUS_WING_MINT =
+            new DustParticleOptions(new Vector3f(0.35F, 1.0F, 0.82F), 1.15F);
 
     private static final Map<String, Double> CONFIG_CACHE = new HashMap<>();
     private static final Set<String> REPORTED_REFLECTION_ERRORS = new HashSet<>();
@@ -196,6 +198,9 @@ public final class BossEnhancementMod {
             UUID bossId = boss.getUUID();
 
             int rageStacks = Math.max(0, Math.min(5, getInt(invoke(boss, "getRageMeter"), 0)));
+            if (boss.getHealth() <= boss.getMaxHealth() * 0.50F && boss.tickCount % 2 == 0) {
+                drawMaledictusWingOutline(level, boss);
+            }
             if (rageStacks >= 5 && boss.tickCount % 2 == 0) {
                 drawRageAura(level, boss);
             }
@@ -479,6 +484,44 @@ public final class BossEnhancementMod {
             }
             Entity entity = level.getEntity(id);
             return entity instanceof Player player && player.isAlive() ? player : null;
+        }
+
+        private static void drawMaledictusWingOutline(ServerLevel level, LivingEntity boss) {
+            // Follow the outer contour and inner feather ribs of both wings.
+            double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
+            double sideX = Math.cos(yaw);
+            double sideZ = Math.sin(yaw);
+            double backX = Math.sin(yaw);
+            double backZ = -Math.cos(yaw);
+            double baseY = boss.getY() + boss.getBbHeight() * 0.68D;
+            double flap = Math.sin(boss.tickCount * 0.24D) * 0.22D;
+
+            for (int wingSide : new int[]{-1, 1}) {
+                // Curved leading edge, from the shoulder to the outer tip.
+                for (int i = 0; i <= 20; i++) {
+                    double t = i / 20.0D;
+                    double span = 0.45D + t * 4.6D;
+                    double lift = Math.sin(t * Math.PI * 0.82D) * 1.65D;
+                    double x = boss.getX() + sideX * span * wingSide + backX * (0.25D + t * 0.8D);
+                    double z = boss.getZ() + sideZ * span * wingSide + backZ * (0.25D + t * 0.8D);
+                    double y = baseY + lift + flap;
+                    level.sendParticles(MALEDICTUS_WING_MINT, x, y, z,
+                            1, 0.006D, 0.008D, 0.006D, 0.0D);
+
+                    // Inner feather ribs branch from the wing's leading edge.
+                    if (i % 4 == 0) {
+                        for (int feather = 1; feather <= 5; feather++) {
+                            double f = feather / 5.0D;
+                            double featherX = x + sideX * wingSide * f * 0.95D + backX * f * 0.45D;
+                            double featherZ = z + sideZ * wingSide * f * 0.95D + backZ * f * 0.45D;
+                            double featherY = y - f * (0.32D + t * 0.18D);
+                            level.sendParticles(MALEDICTUS_WING_MINT,
+                                    featherX, featherY, featherZ, 1,
+                                    0.004D, 0.006D, 0.004D, 0.0D);
+                        }
+                    }
+                }
+            }
         }
 
         private static void drawRageAura(ServerLevel level, LivingEntity boss) {
