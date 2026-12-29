@@ -234,14 +234,19 @@ public final class BossEnhancementMod {
                 String vortexKey = (boss.tickCount - attackTick) + ":grab-vortex";
                 if (!vortexKey.equals(LAST_GRAB_VORTEX_TRIGGER.get(bossId))) {
                     LAST_GRAB_VORTEX_TRIGGER.put(bossId, vortexKey);
-                    spawnGrabVortex(level, boss);
+                    GrabSequence activeGrab = GRAB_SEQUENCES.get(bossId);
+                    UUID heldTargetId = activeGrab == null ? null : activeGrab.currentTarget;
+                    spawnGrabVortex(level, boss, heldTargetId);
                 }
             }
             handleGrabSequence(level, boss, state, attackTick);
         }
 
-        private static void spawnGrabVortex(ServerLevel level, LivingEntity boss) {
+        private static void spawnGrabVortex(ServerLevel level, LivingEntity boss, UUID heldTargetId) {
             Set<UUID> heldPlayers = new HashSet<>();
+            if (heldTargetId != null) {
+                heldPlayers.add(heldTargetId);
+            }
             for (Entity passenger : boss.getPassengers()) {
                 if (passenger instanceof Player) {
                     heldPlayers.add(passenger.getUUID());
