@@ -142,8 +142,8 @@ public final class IgnisEnhancement {
             Vec3 center = wave.origin.add(wave.direction.scale(wave.distance));
             Vec3 side = new Vec3(-wave.direction.z, 0.0D, wave.direction.x);
 
-            for (int lane = -1; lane <= 1; lane++) {
-                Vec3 point = center.add(side.scale(lane * 0.42D));
+            for (int lane = -5; lane <= 5; lane++) {
+                Vec3 point = center.add(side.scale(lane * 0.5D));
                 level.sendParticles(wave.soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
                         point.x, point.y, point.z, 3, 0.10D, 0.10D, 0.10D, 0.012D);
                 level.sendParticles(SLASH_DUST, point.x, point.y, point.z,
@@ -154,8 +154,9 @@ public final class IgnisEnhancement {
                         center.x, center.y, center.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
             }
 
-            AABB hitBox = new AABB(center.x - 0.85D, center.y - 1.0D, center.z - 0.85D,
-                    center.x + 0.85D, center.y + 1.0D, center.z + 0.85D);
+            // Five-block-wide crescent sweep collision envelope.
+            AABB hitBox = new AABB(center.x - 2.5D, center.y - 1.0D, center.z - 2.5D,
+                    center.x + 2.5D, center.y + 1.0D, center.z + 2.5D);
             for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, hitBox)) {
                 if (target == boss || !target.isAlive() || boss.isAlliedTo(target)
                         || !wave.hitTargets.add(target.getUUID())) {
