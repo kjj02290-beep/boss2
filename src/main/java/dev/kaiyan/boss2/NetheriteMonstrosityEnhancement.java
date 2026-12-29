@@ -177,8 +177,7 @@ public final class NetheriteMonstrosityEnhancement {
             // Keep the established eruption appearance at the moment it forms.
             level.sendParticles(ParticleTypes.LAVA,
                     x, groundY + 0.25D, z, 4, 0.22D, 0.18D, 0.22D, 0.0D);
-            level.sendParticles(ParticleTypes.FLAME,
-                    x, groundY + 0.35D, z, 5, 0.28D, 0.16D, 0.28D, 0.015D);
+            spawnFlamePillarParticle(level, x, groundY, z);
             level.sendParticles(ParticleTypes.SMOKE,
                     x, groundY + 0.65D, z, 2, 0.18D, 0.25D, 0.18D, 0.01D);
         }
