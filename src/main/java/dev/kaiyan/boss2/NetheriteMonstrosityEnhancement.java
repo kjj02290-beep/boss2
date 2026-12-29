@@ -134,7 +134,7 @@ public final class NetheriteMonstrosityEnhancement {
 
                 level.sendParticles(ParticleTypes.LAVA,
                         x, groundY + 0.12D, z, 3, 0.18D, 0.04D, 0.18D, 0.0D);
-                spawnFlamePillarParticle(level, x, groundY, z);
+                spawnFlamePillarParticle(level, x, groundY + 0.08D, z);
 
                 damagePoint(level, boss, x, groundY, z, 0.85D,
                         damageScale, 15, damagedTargets);
@@ -294,7 +294,7 @@ public final class NetheriteMonstrosityEnhancement {
             }
 
             wave.nextDistance++;
-            wave.nextSpawnAt = gameTime + 1L;
+            wave.nextSpawnAt = gameTime + 8L; // 0.4 seconds between adjacent side pillars
             if (wave.nextDistance > 10) {
                 waves.remove();
             }
@@ -350,9 +350,9 @@ public final class NetheriteMonstrosityEnhancement {
         float damageScale = (float) (sequence.damage
                 / Math.max(1.0D, boss.getAttributeValue(Attributes.ATTACK_DAMAGE)));
         for (JetPosition position : sequence.positions) {
-            spawnFlamePillarParticle(level, position.x, position.y, position.z);
+            spawnFlamePillarParticle(level, position.x, position.y + 0.08D, position.z);
             damagePoint(level, boss, position.x, position.y, position.z,
-                    0.9D, damageScale, 0, damagedThisPulse);
+                    1.35D, damageScale, 0, damagedThisPulse);
         }
         sequence.nextPulseAt = gameTime + PILLAR_PULSE_INTERVAL_TICKS;
     }
@@ -402,10 +402,8 @@ public final class NetheriteMonstrosityEnhancement {
             double x = sequence.originX + Math.cos(angle) * sequence.nextDistance;
             double z = sequence.originZ + Math.sin(angle) * sequence.nextDistance;
             double groundY = groundHeight(level, x, z);
-            spawnFlamePillarParticle(level, x, groundY, z);
-            level.sendParticles(ParticleTypes.LAVA,
-                    x, groundY + 0.18D, z, 1, 0.06D, 0.04D, 0.06D, 0.0D);
-            damagePoint(level, boss, x, groundY, z, 0.9D,
+            spawnFlamePillarParticle(level, x, groundY + 0.08D, z);
+            damagePoint(level, boss, x, groundY, z, 1.15D,
                     0.28F, 10, sequence.damagedTargets);
         }
 
