@@ -505,8 +505,9 @@ public final class BossEnhancementMod {
                 double tipYaw = Math.toRadians((wingSide < 0 ? -42.5D : 40.0D) * idleAmount
                         + wingSide * flap * 13.0D);
 
+                // Restrict the effect to the outer marked wing membrane, not the whole wing.
                 for (int spanStep = 0; spanStep <= 34; spanStep++) {
-                    double span = 5.125D * spanStep / 34.0D;
+                    double span = 2.1875D + 2.9375D * spanStep / 34.0D;
                     double outerProgress = Math.max(0.0D,
                             Math.min(1.0D, (span - 2.1875D) / 2.9375D));
                     double panelYaw = rootYaw + tipYaw * outerProgress;
@@ -520,7 +521,7 @@ public final class BossEnhancementMod {
                     double panelCenterY = baseY + 0.0625D + outerProgress * 0.5D + panelLift;
 
                     // Fill the red-marked membrane area, then trace its feather-like ribs.
-                    for (int rib = 0; rib <= 10; rib++) {
+                    for (int rib = 2; rib <= 8; rib++) {
                         double across = 0.5D - rib / 10.0D;
                         double vertical = across * 3.625D;
                         double x = boss.getX() + sideX * wingSide * 0.1875D
