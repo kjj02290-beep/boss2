@@ -52,6 +52,7 @@ public final class NetheriteMonstrosityEnhancement {
     private static final Map<UUID, Long> TRACKED_FLAME_JETS = new HashMap<>();
     private static final Map<UUID, ChargeJetSequence> CHARGE_JET_SEQUENCES = new HashMap<>();
     private static final Map<UUID, GroundJetSequence> GROUND_JET_SEQUENCES = new HashMap<>();
+    private static final Map<UUID, EightDirectionSequence> EIGHT_DIRECTION_SEQUENCES = new HashMap<>();
     private static final Map<UUID, Long> NEXT_PLAYER_JET_AT = new HashMap<>();
     private static final Map<UUID, Long> NATIVE_CIRCLE_JET_SUPPRESS_UNTIL = new HashMap<>();
     private static final Map<UUID, Long> PENDING_FIRE_TARGETS = new HashMap<>();
@@ -90,8 +91,8 @@ public final class NetheriteMonstrosityEnhancement {
         // Replace those entities with eight straight ground lanes reaching 20 blocks.
         if (state == 9 && attackTick == 9) {
             createPersistentCrater(level, boss);
-            spawnEightDirectionFlames(level, boss);
-            NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.put(boss.getUUID(), gameTime + 100L);
+            beginEightDirectionFlames(boss, gameTime);
+            NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.put(boss.getUUID(), gameTime + 220L);
         }
         Long suppressUntil = NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.get(boss.getUUID());
         if (suppressUntil != null && gameTime <= suppressUntil) {
@@ -100,12 +101,13 @@ public final class NetheriteMonstrosityEnhancement {
             NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.remove(boss.getUUID());
         }
 
-        // State 8 is the shoulder-check charge. Spawn ten pairs from the inside out.
+        // State 8 is the shoulder-check charge. Lay a continuous flame trail along its path.
         if (state == 8 && attackTick == 22) {
             beginChargeJetSequence(boss, gameTime);
         }
         processChargeJetSequence(level, boss, gameTime);
         processGroundJetSequence(level, boss, gameTime);
+        processEightDirectionFlames(level, boss, gameTime);
         updatePlayerPositionJets(level, boss, gameTime);
     }
 
@@ -254,20 +256,16 @@ public final class NetheriteMonstrosityEnhancement {
         if (sequence == null) {
             return;
         }
-        while (sequence.nextDistance <= 10 && gameTime >= sequence.nextSpawnAt) {
-            for (int side : new int[]{-1, 1}) {
-                double x = sequence.originX - 0.3D * sequence.forwardX
-                        + sequence.sideX * sequence.nextDistance * side;
-                double z = sequence.originZ - 0.3D * sequence.forwardZ
-                        + sequence.sideZ * sequence.nextDistance * side;
-                double groundY = groundHeight(level, x, z);
-                spawnFlameJet(level, boss, x, groundY, z,
-                        (float) sequence.forwardYaw, sequence.damage, gameTime);
-            }
+        while (sequence.nextDistance <= 20 && gameTime >= sequence.nextSpawnAt) {
+            double x = sequence.originX + sequence.forwardX * sequence.nextDistance;
+            double z = sequence.originZ + sequence.forwardZ * sequence.nextDistance;
+            double groundY = groundHeight(level, x, z);
+            spawnFlameJet(level, boss, x, groundY, z,
+                    (float) sequence.forwardYaw, sequence.damage, gameTime);
             sequence.nextDistance++;
-            sequence.nextSpawnAt += 2L;
+            sequence.nextSpawnAt += 6L; // 0.3 seconds at 20 TPS
         }
-        if (sequence.nextDistance > 10) {
+        if (sequence.nextDistance > 20) {
             CHARGE_JET_SEQUENCES.remove(boss.getUUID());
         }
     }
@@ -295,7 +293,7 @@ public final class NetheriteMonstrosityEnhancement {
             JetPosition position = sequence.positions.get(sequence.nextIndex++);
             spawnFlameJet(level, boss, position.x, position.y, position.z,
                     position.rotation, sequence.damage, gameTime);
-            sequence.nextSpawnAt += 10L; // 0.5 seconds at 20 TPS
+            sequence.nextSpawnAt += 4L; // 0.2 seconds at 20 TPS
         }
         if (sequence.nextIndex >= sequence.positions.size()) {
             GROUND_JET_SEQUENCES.remove(boss.getUUID());
@@ -330,24 +328,35 @@ public final class NetheriteMonstrosityEnhancement {
         NEXT_PLAYER_JET_AT.put(id, gameTime + 300L);
     }
 
-    private static void spawnEightDirectionFlames(ServerLevel level, LivingEntity boss) {
-        Set<UUID> damagedTargets = new HashSet<>();
-        double baseY = boss.getY();
+    private static void beginEightDirectionFlames(LivingEntity boss, long gameTime) {
+        EIGHT_DIRECTION_SEQUENCES.put(boss.getUUID(),
+                new EightDirectionSequence(boss.getX(), boss.getZ(), gameTime));
+    }
+
+    private static void processEightDirectionFlames(ServerLevel level, LivingEntity boss, long gameTime) {
+        EightDirectionSequence sequence = EIGHT_DIRECTION_SEQUENCES.get(boss.getUUID());
+        if (sequence == null || gameTime < sequence.nextSpawnAt) {
+            return;
+        }
+
+        // Spawn each radius ring in all eight directions, starting close to the boss.
         for (int direction = 0; direction < 8; direction++) {
             double angle = direction * Math.PI / 4.0D;
-            double dx = Math.cos(angle);
-            double dz = Math.sin(angle);
-            for (int step = 1; step <= 20; step++) {
-                double x = boss.getX() + dx * step;
-                double z = boss.getZ() + dz * step;
-                double groundY = groundHeight(level, x, z);
-                level.sendParticles(ParticleTypes.FLAME,
-                        x, groundY + 0.15D, z, 4, 0.18D, 0.08D, 0.18D, 0.012D);
-                level.sendParticles(ParticleTypes.LAVA,
-                        x, groundY + 0.18D, z, 1, 0.06D, 0.04D, 0.06D, 0.0D);
-                damagePoint(level, boss, x, groundY, z, 0.9D,
-                        0.28F, 10, damagedTargets);
-            }
+            double x = sequence.originX + Math.cos(angle) * sequence.nextDistance;
+            double z = sequence.originZ + Math.sin(angle) * sequence.nextDistance;
+            double groundY = groundHeight(level, x, z);
+            level.sendParticles(ParticleTypes.FLAME,
+                    x, groundY + 0.15D, z, 4, 0.18D, 0.08D, 0.18D, 0.012D);
+            level.sendParticles(ParticleTypes.LAVA,
+                    x, groundY + 0.18D, z, 1, 0.06D, 0.04D, 0.06D, 0.0D);
+            damagePoint(level, boss, x, groundY, z, 0.9D,
+                    0.28F, 10, sequence.damagedTargets);
+        }
+
+        sequence.nextDistance++;
+        sequence.nextSpawnAt = gameTime + 4L; // 0.2 seconds, near to far
+        if (sequence.nextDistance > 40) {
+            EIGHT_DIRECTION_SEQUENCES.remove(boss.getUUID());
         }
     }
 
@@ -493,6 +502,7 @@ public final class NetheriteMonstrosityEnhancement {
             CRATERS.remove(id);
             CHARGE_JET_SEQUENCES.remove(id);
             GROUND_JET_SEQUENCES.remove(id);
+            EIGHT_DIRECTION_SEQUENCES.remove(id);
             NEXT_PLAYER_JET_AT.remove(id);
             NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.remove(id);
         }
@@ -604,6 +614,20 @@ public final class NetheriteMonstrosityEnhancement {
             this.forwardZ = forwardZ;
             this.forwardYaw = forwardYaw;
             this.damage = damage;
+            this.nextSpawnAt = gameTime;
+        }
+    }
+
+    private static final class EightDirectionSequence {
+        private final double originX;
+        private final double originZ;
+        private final Set<UUID> damagedTargets = new HashSet<>();
+        private int nextDistance = 1;
+        private long nextSpawnAt;
+
+        private EightDirectionSequence(double originX, double originZ, long gameTime) {
+            this.originX = originX;
+            this.originZ = originZ;
             this.nextSpawnAt = gameTime;
         }
     }
