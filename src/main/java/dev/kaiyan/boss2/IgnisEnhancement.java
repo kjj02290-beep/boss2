@@ -41,7 +41,7 @@ public final class IgnisEnhancement {
     private static final DustParticleOptions BLUE_SLASH_DUST =
             new DustParticleOptions(new Vector3f(0.12F, 0.55F, 1.0F), 1.8F);
     private static final DustParticleOptions WING_DUST =
-            new DustParticleOptions(new Vector3f(1.0F, 0.20F, 0.035F), 1.8F);
+            new DustParticleOptions(new Vector3f(0.12F, 0.55F, 1.0F), 1.8F);
 
     private static final Map<String, int[]> HIT_FRAMES = Map.ofEntries(
             Map.entry("SWING_ATTACK", new int[]{24}),
@@ -200,7 +200,8 @@ public final class IgnisEnhancement {
             // Broad fan-shaped wing surface, attached to the shoulders and swept behind Ignis.
             for (int spanStep = 0; spanStep <= 14; spanStep++) {
                 double progress = spanStep / 14.0D;
-                double span = 0.35D + progress * 4.35D;
+                // Match Maledictus: render only the outer marked membrane section.
+                double span = 2.1875D + progress * 2.9375D;
                 double sweep = 0.35D + progress * 1.45D;
                 double outerLift = Math.sin(progress * Math.PI) * 1.45D;
                 double wingAngle = fold * wingSide * progress;
@@ -215,7 +216,7 @@ public final class IgnisEnhancement {
                 double centerY = baseY + outerLift + flap * (0.12D + progress * 0.24D);
 
                 // Feather ribs fill the inner membrane instead of adding thickness to the outline.
-                for (int feather = 0; feather <= 12; feather++) {
+                for (int feather = 3; feather <= 9; feather++) {
                     double across = feather / 12.0D;
                     double featherReach = across * (0.65D + progress * 1.15D);
                     double featherSweep = across * (0.35D + progress * 0.55D);
@@ -225,7 +226,7 @@ public final class IgnisEnhancement {
 
                     level.sendParticles(WING_DUST, x, y, z,
                             1, 0.004D, 0.004D, 0.004D, 0.0D);
-                    if (feather == 0 || feather == 12 || (spanStep + feather) % 3 == 0) {
+                    if (feather == 3 || feather == 9 || (spanStep + feather) % 3 == 0) {
                         level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,
                                 x, y, z, 1, 0.018D, 0.025D, 0.018D, 0.003D);
                     }
