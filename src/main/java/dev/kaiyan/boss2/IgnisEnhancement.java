@@ -101,7 +101,9 @@ public final class IgnisEnhancement {
         if (hitFrames != null) {
             for (int frame : hitFrames) {
                 if (animationTick == frame) {
-                    String key = animation + ":" + frame;
+                    // Include the animation's start tick so the same move can
+                    // trigger again when Ignis selects it for a later attack.
+                    String key = animation + ":" + frame + ":" + (boss.tickCount - animationTick);
                     if (!key.equals(LAST_HIT_FRAME.get(boss.getUUID()))) {
                         LAST_HIT_FRAME.put(boss.getUUID(), key);
                         createSlashWave(level, boss, phase >= 2);
