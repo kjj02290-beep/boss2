@@ -487,48 +487,58 @@ public final class BossEnhancementMod {
         }
 
         private static void drawMaledictusWingOutline(ServerLevel level, LivingEntity boss) {
-            // The model has two hinged, flat wing sections on each side.
-            // Approximate their fold/flap from synchronized entity ticks and attack state.
+            // Recreate the actual two-panel wing layout from Maledictus_Model:
+            // 35px inner panel + 47px outer panel, with the model's mirrored
+            // 22.5-degree root angles and animated outer-panel yaw.
             double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
             double sideX = Math.cos(yaw);
             double sideZ = Math.sin(yaw);
             double backX = Math.sin(yaw);
             double backZ = -Math.cos(yaw);
-            int state = getInt(invoke(boss, "getAttackState"), 0);
-            int attackTick = getInt(readField(boss, "attackTicks"), 0);
-            double phase = boss.tickCount * 0.22D + attackTick * 0.035D;
-            double flap = Math.sin(phase) * (state == 8 || state == 9 ? 0.52D : 0.30D);
-            double fold = Math.sin(phase * 0.5D) * 0.22D;
-            double baseY = boss.getY() + boss.getBbHeight() * 0.68D;
+
+            // The model's looping idle animation moves the second wing panel
+            // from 0 to roughly +/-40 degrees and back over 40 game ticks.
+            double cycle = (boss.tickCount % 40) / 40.0D * Math.PI * 2.0D;
+            double idleAmount = 0.5D - 0.5D * Math.cos(cycle);
+            double baseY = boss.getY() + 0.40D;
 
             for (int wingSide : new int[]{-1, 1}) {
-                // Trace the model's broad two-panel silhouette.
-                for (int i = 0; i <= 24; i++) {
-                    double t = i / 24.0D;
-                    double span = 0.35D + t * 5.0D;
-                    double lift = Math.sin(t * Math.PI * 0.82D) * 1.55D;
-                    double panelFold = fold * (0.25D + t);
-                    double x = boss.getX() + sideX * (span * wingSide + panelFold * wingSide)
-                            + backX * (0.18D + t * 0.95D);
-                    double z = boss.getZ() + sideZ * (span * wingSide + panelFold * wingSide)
-                            + backZ * (0.18D + t * 0.95D);
-                    double y = baseY + lift + flap * (0.35D + t * 0.65D);
-                    level.sendParticles(MALEDICTUS_WING_MINT, x, y, z,
-                            1, 0.004D, 0.005D, 0.004D, 0.0D);
+                double rootYaw = wingSide < 0
+                        ? Math.toRadians(22.5D - 5.0D * idleAmount)
+                        : Math.toRadians(-22.5D + 5.0D * idleAmount);
+                double tipYaw = wingSide < 0
+                        ? Math.toRadians(-42.5D * idleAmount)
+                        : Math.toRadians(40.0D * idleAmount);
 
-                    // Feather-like lines follow the moving panel instead of a fixed outline.
-                    if (i % 2 == 0) {
-                        for (int feather = 1; feather <= 7; feather++) {
-                            double f = feather / 7.0D;
-                            double innerX = x + sideX * wingSide * f * (0.85D + t * 0.20D)
-                                    + backX * f * 0.92D;
-                            double innerZ = z + sideZ * wingSide * f * (0.85D + t * 0.20D)
-                                    + backZ * f * 0.92D;
-                            double innerY = y - f * (0.22D + t * 0.12D)
-                                    + Math.sin(phase + t * 2.0D) * f * 0.10D;
-                            level.sendParticles(MALEDICTUS_WING_MINT,
-                                    innerX, innerY, innerZ, 1,
-                                    0.003D, 0.004D, 0.003D, 0.0D);
+                // The two model parts form one long, hinged wing. Particles fill
+                // the sheet itself rather than drawing a detached chevron shape.
+                for (int spanStep = 0; spanStep <= 30; spanStep++) {
+                    double span = 5.125D * spanStep / 30.0D;
+                    double outerProgress = Math.max(0.0D,
+                            Math.min(1.0D, (span - 2.1875D) / 2.9375D));
+                    double panelYaw = rootYaw + tipYaw * outerProgress;
+                    double cos = Math.cos(panelYaw);
+                    double sin = Math.sin(panelYaw);
+
+                    double outwardX = sideX * wingSide * cos + backX * sin;
+                    double outwardZ = sideZ * wingSide * cos + backZ * sin;
+                    double depthX = backX * cos - sideX * wingSide * sin;
+                    double depthZ = backZ * cos - sideZ * wingSide * sin;
+                    double panelCenterY = baseY + 0.0625D + outerProgress * 0.5D;
+
+                    for (int rib = 0; rib <= 8; rib++) {
+                        double vertical = (0.5D - rib / 8.0D) * 3.625D;
+                        double x = boss.getX() + sideX * wingSide * 0.1875D
+                                + outwardX * span + depthX * 0.10D;
+                        double z = boss.getZ() + sideZ * wingSide * 0.1875D
+                                + outwardZ * span + depthZ * 0.10D;
+                        double y = panelCenterY + vertical;
+
+                        level.sendParticles(MALEDICTUS_WING_MINT, x, y, z,
+                                1, 0.003D, 0.004D, 0.003D, 0.0D);
+                        if ((spanStep + rib) % 3 == 0) {
+                            level.sendParticles(net.minecraft.core.particles.ParticleTypes.SOUL_FIRE_FLAME,
+                                    x, y, z, 1, 0.012D, 0.018D, 0.012D, 0.0D);
                         }
                     }
                 }
