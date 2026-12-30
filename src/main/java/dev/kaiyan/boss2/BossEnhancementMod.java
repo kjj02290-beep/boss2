@@ -71,6 +71,7 @@ public final class BossEnhancementMod {
     private static final Map<UUID, Long> LAST_SCYLLA_FAN_TRIGGER = new HashMap<>();
     private static final Map<UUID, Deque<ScyllaLightningFan>> SCYLLA_FAN_QUEUES = new HashMap<>();
     private static final Map<UUID, GrabSequence> GRAB_SEQUENCES = new HashMap<>();
+    private static final Map<UUID, GrabAxeSequence> GRAB_AXE_SEQUENCES = new HashMap<>();
 
     public BossEnhancementMod() {
     }
@@ -281,62 +282,81 @@ public final class BossEnhancementMod {
             }
             processHalberdLines(boss, gameTime);
 
-            // Grab finisher: retain the visual vortex, but resolve one fixed
-            // 10-heart area hit for nearby players except the player being held.
+            // The finisher burst and radial phantom axes only occur after a successful grab.
             if (state == 33 && attackTick == 2) {
-                String vortexKey = (boss.tickCount - attackTick) + ":grab-vortex";
-                if (!vortexKey.equals(LAST_GRAB_VORTEX_TRIGGER.get(bossId))) {
-                    LAST_GRAB_VORTEX_TRIGGER.put(bossId, vortexKey);
-                    GrabSequence activeGrab = GRAB_SEQUENCES.get(bossId);
-                    UUID heldTargetId = activeGrab == null ? null : activeGrab.currentTarget;
-                    spawnGrabVortex(level, boss, heldTargetId);
+                String impactKey = (boss.tickCount - attackTick) + ":grab-impact";
+                GrabSequence activeGrab = GRAB_SEQUENCES.get(bossId);
+                if (activeGrab != null && activeGrab.succeeded
+                        && !impactKey.equals(LAST_GRAB_VORTEX_TRIGGER.get(bossId))) {
+                    LAST_GRAB_VORTEX_TRIGGER.put(bossId, impactKey);
+                    spawnGrabFinisherImpact(level, boss, gameTime);
                 }
             }
+            processGrabAxeSequence(boss, gameTime);
             handleGrabSequence(level, boss, state, attackTick);
         }
 
-        private static void spawnGrabVortex(ServerLevel level, LivingEntity boss, UUID heldTargetId) {
-            Set<UUID> heldPlayers = new HashSet<>();
-            if (heldTargetId != null) {
-                heldPlayers.add(heldTargetId);
-            }
-            for (Entity passenger : boss.getPassengers()) {
-                if (passenger instanceof Player) {
-                    heldPlayers.add(passenger.getUUID());
-                }
-            }
+        private static void spawnGrabFinisherImpact(ServerLevel level, LivingEntity boss, long gameTime) {
+            // Sharp mint-colored burst at the exact moment the successful grab finisher lands.
+            double centerX = boss.getX();
+            double centerY = boss.getY() + Math.max(0.9D, boss.getBbHeight() * 0.45D);
+            double centerZ = boss.getZ();
 
-            // The phantom-axe spiral expands to a 40-block diameter (20-block radius).
-            // The area damage is applied once at the finisher impact, not per particle tick.
-            for (int ring = 1; ring <= 20; ring++) {
-                double radius = ring;
-                for (int point = 0; point < 32; point++) {
-                    double angle = point * (Math.PI * 2.0D / 32.0D)
-                            + ring * 0.22D;
-                    double x = boss.getX() + Math.cos(angle) * radius;
-                    double z = boss.getZ() + Math.sin(angle) * radius;
-                    double y = boss.getY() + 0.18D + (ring % 3) * 0.08D;
-                    level.sendParticles(new DustParticleOptions(
-                                    new Vector3f(0.42F, 0.12F, 0.72F), 1.25F),
-                            x, y, z, 1, 0.025D, 0.02D, 0.025D, 0.0D);
-                    if (point % 4 == 0) {
-                        level.sendParticles(net.minecraft.core.particles.ParticleTypes.REVERSE_PORTAL,
-                                x, y + 0.08D, z, 1, 0.03D, 0.04D, 0.03D, 0.0D);
-                        level.sendParticles(net.minecraft.core.particles.ParticleTypes.SWEEP_ATTACK,
-                                x, y + 0.16D, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-                    }
-                }
-            }
+            for (int i = 0; i < 96; i++) {
+                double angle = (Math.PI * 2.0D * i) / 96.0D;
+                double vertical = Math.sin(i * 2.399963229728653D) * 0.42D;
+                double horizontal = Math.sqrt(Math.max(0.0D, 1.0D - vertical * vertical));
+                double dirX = Math.cos(angle) * horizontal;
+                double dirZ = Math.sin(angle) * horizontal;
+                double px = centerX + dirX * 0.45D;
+                double py = centerY + vertical * 0.45D;
+                double pz = centerZ + dirZ * 0.45D;
 
+                level.sendParticles(MALEDICTUS_WING_MINT, px, py, pz,
+                        0, dirX * 0.48D, vertical * 0.42D + 0.08D,
+                        dirZ * 0.48D, 1.0D);
+            }
+            level.sendParticles(net.minecraft.core.particles.ParticleTypes.CLOUD,
+                    centerX, centerY, centerZ, 28,
+                    0.55D, 0.35D, 0.55D, 0.10D);
+
+            // Fixed five-heart damage to every non-spectator player within 30 blocks.
+            // The grabbed player is included in this "all players" impact.
             double radiusSqr = 30.0D * 30.0D;
             for (Player player : level.players()) {
-                if (!player.isAlive() || player.isSpectator() || player.isCreative()
-                        || heldPlayers.contains(player.getUUID())
-                        || player.distanceToSqr(boss.getX(), boss.getY(), boss.getZ()) > radiusSqr) {
+                if (!player.isAlive() || player.isSpectator()
+                        || player.distanceToSqr(centerX, centerY, centerZ) > radiusSqr) {
                     continue;
                 }
-                // Magic damage bypasses ordinary armor; 20 health points = 10 hearts.
-                player.hurt(boss.damageSources().magic(), 20.0F);
+                player.hurt(boss.damageSources().magic(), 10.0F);
+            }
+
+            // Replace the old spiral with eight straight lines of ground-rising phantom axes.
+            GRAB_AXE_SEQUENCES.put(boss.getUUID(),
+                    new GrabAxeSequence(boss.getX(), boss.getZ(), boss.getY(), gameTime));
+        }
+
+        private static void processGrabAxeSequence(LivingEntity boss, long gameTime) {
+            GrabAxeSequence sequence = GRAB_AXE_SEQUENCES.get(boss.getUUID());
+            if (sequence == null || gameTime < sequence.nextSpawnAt) {
+                return;
+            }
+
+            for (int direction = 0; direction < 8; direction++) {
+                double angle = direction * (Math.PI / 4.0D);
+                double x = sequence.originX + Math.cos(angle) * sequence.nextDistance;
+                double z = sequence.originZ + Math.sin(angle) * sequence.nextDistance;
+
+                // Call Cataclysm's own terrain-aware Phantom_Halberd spawner.
+                invoke(boss, "spawnHalberd", x, z,
+                        sequence.originY - 5.0D, sequence.originY + 3.0D,
+                        (float) angle, 0);
+            }
+
+            sequence.nextDistance++;
+            sequence.nextSpawnAt = gameTime + 4L; // 0.2 seconds, inside to outside.
+            if (sequence.nextDistance > 15) {
+                GRAB_AXE_SEQUENCES.remove(boss.getUUID());
             }
         }
 
@@ -1054,6 +1074,21 @@ public final class BossEnhancementMod {
             this.maxY = maxY;
             this.forwardAngle = forwardAngle;
             this.nextSpawnAt = nextSpawnAt;
+        }
+    }
+
+    private static final class GrabAxeSequence {
+        private final double originX;
+        private final double originZ;
+        private final double originY;
+        private int nextDistance = 1;
+        private long nextSpawnAt;
+
+        private GrabAxeSequence(double originX, double originZ, double originY, long gameTime) {
+            this.originX = originX;
+            this.originZ = originZ;
+            this.originY = originY;
+            this.nextSpawnAt = gameTime;
         }
     }
 
