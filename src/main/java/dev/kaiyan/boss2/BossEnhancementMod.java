@@ -72,6 +72,7 @@ public final class BossEnhancementMod {
     private static final Map<UUID, Deque<ScyllaLightningFan>> SCYLLA_FAN_QUEUES = new HashMap<>();
     private static final Map<UUID, GrabSequence> GRAB_SEQUENCES = new HashMap<>();
     private static final Map<UUID, GrabAxeSequence> GRAB_AXE_SEQUENCES = new HashMap<>();
+    private static final Map<UUID, Long> GRAB_IMPACT_FIXED_DAMAGE_TICKS = new HashMap<>();
 
     public BossEnhancementMod() {
     }
@@ -210,6 +211,18 @@ public final class BossEnhancementMod {
             if (attacker == null && direct instanceof Projectile projectile) {
                 attacker = projectile.getOwner();
             }
+            if (isEnhanced(attacker, MALEDICTUS_ID) && attacker instanceof LivingEntity maledictus) {
+                Long fixedDamageTick = GRAB_IMPACT_FIXED_DAMAGE_TICKS.get(event.getEntity().getUUID());
+                if (fixedDamageTick != null
+                        && fixedDamageTick == maledictus.level().getGameTime()
+                        && getInt(invoke(maledictus, "getAttackState"), -1) == 33
+                        && getInt(readField(maledictus, "attackTicks"), -1) == 2) {
+                    // Suppress Cataclysm's smaller native finisher hit; the custom
+                    // five-heart impact above is the only player hit for this slam.
+                    event.setCanceled(true);
+                    return;
+                }
+            }
             if (!isEnhanced(attacker, MALEDICTUS_ID) || !(attacker instanceof LivingEntity boss)) {
                 return;
             }
@@ -328,6 +341,7 @@ public final class BossEnhancementMod {
                         || player.distanceToSqr(centerX, centerY, centerZ) > radiusSqr) {
                     continue;
                 }
+                GRAB_IMPACT_FIXED_DAMAGE_TICKS.put(player.getUUID(), gameTime);
                 player.hurt(boss.damageSources().magic(), 10.0F);
             }
 
