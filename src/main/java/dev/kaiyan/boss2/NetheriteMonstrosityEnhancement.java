@@ -50,7 +50,7 @@ public final class NetheriteMonstrosityEnhancement {
             "com.github.L_Ender.cataclysm.entity.projectile.Flame_Jet_Entity";
 
     private static final int CRATER_LIFETIME_TICKS = 15 * 20;
-    private static final int GROUND_PILLAR_LIFETIME_TICKS = 15 * 20;
+    private static final int GROUND_PILLAR_LIFETIME_TICKS = 20 * 20;
     private static final long PILLAR_PULSE_INTERVAL_TICKS = 4L;
     private static final ResourceLocation FLAME_JET_PARTICLE_ID = new ResourceLocation("cataclysm", "flame_jet");
     private static final Map<UUID, CraterField> CRATERS = new HashMap<>();
@@ -59,6 +59,7 @@ public final class NetheriteMonstrosityEnhancement {
     private static final Map<UUID, GroundJetSequence> GROUND_JET_SEQUENCES = new HashMap<>();
     private static final Map<UUID, EightDirectionSequence> EIGHT_DIRECTION_SEQUENCES = new HashMap<>();
     private static final Map<UUID, Long> NEXT_PLAYER_JET_AT = new HashMap<>();
+    private static final Map<UUID, RadialFireWave> RADIAL_FIRE_WAVES = new HashMap<>();
     private static final Map<UUID, Long> NATIVE_CIRCLE_JET_SUPPRESS_UNTIL = new HashMap<>();
     private static final Map<UUID, Long> PENDING_FIRE_TARGETS = new HashMap<>();
     private static final Set<String> REPORTED_ERRORS = new HashSet<>();
@@ -113,6 +114,7 @@ public final class NetheriteMonstrosityEnhancement {
         processGroundJetSequence(level, boss, gameTime);
         processEightDirectionFlames(level, boss, gameTime);
         updatePlayerPositionJets(level, boss, gameTime);
+        processRadialFireWave(level, boss, gameTime);
     }
 
     private static void spawnForwardFissures(ServerLevel level, LivingEntity boss,
@@ -298,7 +300,7 @@ public final class NetheriteMonstrosityEnhancement {
     private static void beginGroundJetSequence(ServerLevel level, LivingEntity boss, long gameTime) {
         java.util.concurrent.ThreadLocalRandom random = java.util.concurrent.ThreadLocalRandom.current();
         double centerAngle = random.nextDouble(Math.PI * 2.0D);
-        double centerRadius = 3.0D + random.nextDouble() * 8.0D;
+        double centerRadius = random.nextDouble() * 12.0D;
         double centerX = boss.getX() + Math.cos(centerAngle) * centerRadius;
         double centerZ = boss.getZ() + Math.sin(centerAngle) * centerRadius;
         double axisX = Math.cos(centerAngle);
@@ -355,28 +357,61 @@ public final class NetheriteMonstrosityEnhancement {
         UUID id = boss.getUUID();
         if (boss.getHealth() > boss.getMaxHealth() * 0.50F) {
             NEXT_PLAYER_JET_AT.remove(id);
-            return;
-        }
-        Long next = NEXT_PLAYER_JET_AT.get(id);
-        if (next == null) {
-            NEXT_PLAYER_JET_AT.put(id, gameTime + 300L);
-            return;
-        }
-        if (gameTime < next) {
+            RADIAL_FIRE_WAVES.remove(id);
             return;
         }
 
-        double damage = readFlameJetDamage(boss);
+        Long next = NEXT_PLAYER_JET_AT.get(id);
+        if (next == null) {
+            NEXT_PLAYER_JET_AT.put(id, gameTime + 400L);
+            return;
+        }
+        if (gameTime >= next) {
+            RADIAL_FIRE_WAVES.put(id,
+                    new RadialFireWave(boss.getX(), boss.getY(), boss.getZ(), gameTime));
+            NEXT_PLAYER_JET_AT.put(id, gameTime + 400L);
+        }
+    }
+
+    private static void processRadialFireWave(ServerLevel level, LivingEntity boss, long gameTime) {
+        RadialFireWave wave = RADIAL_FIRE_WAVES.get(boss.getUUID());
+        if (wave == null) {
+            return;
+        }
+
+        double radius = Math.min(20.0D, (gameTime - wave.startedAt) * 1.0D);
+        if (radius > 0.0D) {
+            int points = Math.max(16, (int) (radius * 10.0D));
+            for (int i = 0; i < points; i++) {
+                double angle = Math.PI * 2.0D * i / points;
+                double x = wave.x + Math.cos(angle) * radius;
+                double z = wave.z + Math.sin(angle) * radius;
+                double y = groundHeight(level, x, z, wave.y + 2.0D);
+                level.sendParticles(ParticleTypes.FLAME, x, y + 0.12D, z,
+                        2, 0.08D, 0.04D, 0.08D, 0.005D);
+                if (i % 3 == 0) {
+                    level.sendParticles(ParticleTypes.SMOKE, x, y + 0.2D, z,
+                            1, 0.05D, 0.05D, 0.05D, 0.002D);
+                }
+            }
+        }
+
         for (Player player : level.players()) {
-            if (!player.isAlive() || player.isSpectator()
-                    || player.distanceToSqr(boss) > 20.0D * 20.0D) {
+            if (!player.isAlive() || player.isSpectator() || wave.ignited.contains(player.getUUID())) {
                 continue;
             }
-            float rotation = (float) Math.atan2(player.getZ() - boss.getZ(), player.getX() - boss.getX());
-            spawnFlameJet(level, boss, player.getX(), player.getY(), player.getZ(),
-                    rotation, damage, gameTime);
+            double dx = player.getX() - wave.x;
+            double dz = player.getZ() - wave.z;
+            double distance = Math.sqrt(dx * dx + dz * dz);
+            if (distance <= radius + 0.75D && distance <= 20.0D) {
+                player.setSecondsOnFire(5);
+                wave.ignited.add(player.getUUID());
+            }
         }
-        NEXT_PLAYER_JET_AT.put(id, gameTime + 300L);
+
+        if (radius >= 20.0D) {
+            RADIAL_FIRE_WAVES.remove(boss.getUUID());
+        }
     }
 
     private static void beginEightDirectionFlames(LivingEntity boss, long gameTime) {
@@ -390,20 +425,33 @@ public final class NetheriteMonstrosityEnhancement {
             return;
         }
 
-        // Spawn each radius ring in all eight directions, starting close to the boss.
+        // Each direction forms a moving ">" arrowhead: one leading pillar and
+        // two rear diagonal pillars. The point advances from the boss outward.
         for (int direction = 0; direction < 8; direction++) {
             double angle = direction * Math.PI / 4.0D;
-            double x = sequence.originX + Math.cos(angle) * sequence.nextDistance;
-            double z = sequence.originZ + Math.sin(angle) * sequence.nextDistance;
-            double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
-            spawnFlamePillarParticle(level, x, groundY + 0.08D, z);
-            damagePoint(level, boss, x, groundY, z, 1.15D,
-                    0.28F, 10, sequence.damagedTargets);
+            double dirX = Math.cos(angle);
+            double dirZ = Math.sin(angle);
+            double sideX = -dirZ;
+            double sideZ = dirX;
+
+            double[][] offsets = {
+                    {sequence.nextDistance + 1.0D, 0.0D},
+                    {sequence.nextDistance, -0.85D},
+                    {sequence.nextDistance, 0.85D}
+            };
+            for (double[] offset : offsets) {
+                double x = sequence.originX + dirX * offset[0] + sideX * offset[1];
+                double z = sequence.originZ + dirZ * offset[0] + sideZ * offset[1];
+                double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
+                spawnFlamePillarParticle(level, x, groundY + 0.08D, z);
+                damagePoint(level, boss, x, groundY, z, 1.15D,
+                        0.28F, 10, sequence.damagedTargets);
+            }
         }
 
         sequence.nextDistance++;
         sequence.nextSpawnAt = gameTime + 4L; // 0.2 seconds, near to far
-        if (sequence.nextDistance > 40) {
+        if (sequence.nextDistance > 39) {
             EIGHT_DIRECTION_SEQUENCES.remove(boss.getUUID());
         }
     }
@@ -720,6 +768,21 @@ public final class NetheriteMonstrosityEnhancement {
             this.originX = originX;
             this.originZ = originZ;
             this.nextSpawnAt = gameTime;
+        }
+    }
+
+    private static final class RadialFireWave {
+        private final double x;
+        private final double y;
+        private final double z;
+        private final long startedAt;
+        private final Set<UUID> ignited = new HashSet<>();
+
+        private RadialFireWave(double x, double y, double z, long startedAt) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.startedAt = startedAt;
         }
     }
 
