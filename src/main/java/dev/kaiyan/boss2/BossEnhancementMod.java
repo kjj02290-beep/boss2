@@ -3,7 +3,9 @@ package dev.kaiyan.boss2;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LightningBolt;
@@ -18,6 +20,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -71,6 +75,12 @@ public final class BossEnhancementMod {
     private static final Map<UUID, Long> LAST_SCYLLA_FAN_TRIGGER = new HashMap<>();
     private static final Map<UUID, Deque<ScyllaLightningFan>> SCYLLA_FAN_QUEUES = new HashMap<>();
     private static final Map<UUID, GrabSequence> GRAB_SEQUENCES = new HashMap<>();
+    private static final ResourceLocation SCYLLA_WETNESS_ID =
+            new ResourceLocation("cataclysm", "wetness");
+    private static final int SCYLLA_WETNESS_AMPLIFIER = 2; // Effect level III.
+    private static final Map<UUID, Set<UUID>> SCYLLA_WET_PLAYERS = new HashMap<>();
+    private static final Set<UUID> SCYLLA_WET_TRIGGERED = new HashSet<>();
+    private static final Set<UUID> PENDING_SCYLLA_WET_CLEANUP = new HashSet<>();
     private static final Map<UUID, GrabAxeSequence> GRAB_AXE_SEQUENCES = new HashMap<>();
     private static final Map<UUID, Long> GRAB_IMPACT_FIXED_DAMAGE_TICKS = new HashMap<>();
 
@@ -97,6 +107,27 @@ public final class BossEnhancementMod {
                 runNetheriteMonstrosity(level, entity);
             } else if (isEnhanced(entity, IGNIS_ID)) {
                 IgnisEnhancement.tick(level, entity);
+            }
+        }
+
+        @SubscribeEvent
+        public static void onLivingDeath(LivingDeathEvent event) {
+            Entity entity = event.getEntity();
+            if (!isEnhanced(entity, SCYLLA_ID)) {
+                return;
+            }
+            clearScyllaWetness(entity);
+        }
+
+        @SubscribeEvent
+        public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+            Player player = event.getEntity();
+            if (PENDING_SCYLLA_WET_CLEANUP.remove(player.getUUID())) {
+                MobEffect wetness = BuiltInRegistries.MOB_EFFECT
+                        .getOptional(SCYLLA_WETNESS_ID).orElse(null);
+                if (wetness != null) {
+                    player.removeEffect(wetness);
+                }
             }
         }
 
@@ -647,6 +678,7 @@ public final class BossEnhancementMod {
         }
 
         private static void runScylla(ServerLevel level, LivingEntity boss) {
+            updateScyllaWetness(level, boss);
             int state = getInt(invoke(boss, "getAttackState"), 0);
             int attackTick = getInt(readField(boss, "attackTicks"), 0);
             long gameTime = level.getGameTime();
@@ -698,6 +730,80 @@ public final class BossEnhancementMod {
                 processScyllaFanLightning(boss, gameTime);
             }
 
+        }
+
+        private static void updateScyllaWetness(ServerLevel level, LivingEntity boss) {
+            UUID bossId = boss.getUUID();
+            if (!SCYLLA_WET_TRIGGERED.contains(bossId)
+                    && boss.getHealth() <= boss.getMaxHealth() * 0.50F) {
+                SCYLLA_WET_TRIGGERED.add(bossId);
+            }
+            if (!SCYLLA_WET_TRIGGERED.contains(bossId)) {
+                return;
+            }
+
+            MobEffect wetness = BuiltInRegistries.MOB_EFFECT
+                    .getOptional(SCYLLA_WETNESS_ID).orElse(null);
+            if (wetness == null) {
+                if (REPORTED_REFLECTION_ERRORS.add("scylla-wetness-effect-missing")) {
+                    LOGGER.error("[Cataclysm Boss Enhancement] Effect cataclysm:wetness was not registered.");
+                }
+                return;
+            }
+
+            Set<UUID> affectedPlayers = SCYLLA_WET_PLAYERS.computeIfAbsent(
+                    bossId, ignored -> new HashSet<>());
+            double rangeSqr = 40.0D * 40.0D;
+
+            // Reapply a short duration every tick while the player remains in range.
+            // This behaves as an effectively infinite effect without an unbounded duration value.
+            for (Player player : level.players()) {
+                if (!player.isAlive() || player.isSpectator()
+                        || player.distanceToSqr(boss) > rangeSqr) {
+                    continue;
+                }
+                affectedPlayers.add(player.getUUID());
+                player.addEffect(new MobEffectInstance(
+                        wetness, 40, SCYLLA_WETNESS_AMPLIFIER, false, true, true));
+            }
+
+            // The effect is removed immediately when a tracked player leaves the 40-block
+            // radius or changes dimension. Players who enter later receive it as well.
+            Iterator<UUID> iterator = affectedPlayers.iterator();
+            while (iterator.hasNext()) {
+                UUID playerId = iterator.next();
+                ServerPlayer player = level.getServer().getPlayerList().getPlayer(playerId);
+                if (player == null) {
+                    continue;
+                }
+                if (player.level() != level || player.distanceToSqr(boss) > rangeSqr) {
+                    player.removeEffect(wetness);
+                    iterator.remove();
+                }
+            }
+        }
+
+        private static void clearScyllaWetness(Entity bossEntity) {
+            UUID bossId = bossEntity.getUUID();
+            Set<UUID> affectedPlayers = SCYLLA_WET_PLAYERS.remove(bossId);
+            SCYLLA_WET_TRIGGERED.remove(bossId);
+            if (affectedPlayers == null || affectedPlayers.isEmpty()) {
+                return;
+            }
+
+            var server = bossEntity.getServer();
+            MobEffect wetness = BuiltInRegistries.MOB_EFFECT
+                    .getOptional(SCYLLA_WETNESS_ID).orElse(null);
+            for (UUID playerId : affectedPlayers) {
+                ServerPlayer player = server == null ? null : server.getPlayerList().getPlayer(playerId);
+                if (player != null) {
+                    if (wetness != null) {
+                        player.removeEffect(wetness);
+                    }
+                } else {
+                    PENDING_SCYLLA_WET_CLEANUP.add(playerId);
+                }
+            }
         }
 
         private static boolean isScyllaBasicAttackFrame(int state, int tick) {
