@@ -130,10 +130,12 @@ public final class BossEnhancementMod {
                     || !(attacker instanceof LivingEntity boss)) {
                 return;
             }
-            if (directName.equals("Phantom_Halberd_Entity")
+            if (directName.equals("Phantom_Arrow_Entity")) {
+                // Fixed one-heart damage (2 health points), after armor mitigation.
+                event.setAmount(2.0F);
+            } else if (directName.equals("Phantom_Halberd_Entity")
                     || directName.equals("Phantom_Axe_Entity")) {
-                // This event occurs after armor/resistance mitigation, so one health
-                // point here is exactly half a heart regardless of armor.
+                // Fixed half-heart damage (1 health point), after armor mitigation.
                 event.setAmount(1.0F);
             }
 
