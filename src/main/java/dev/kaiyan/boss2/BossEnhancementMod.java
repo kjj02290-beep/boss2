@@ -71,6 +71,7 @@ public final class BossEnhancementMod {
     private static final Map<UUID, Long> LAST_SCYLLA_FAN_TRIGGER = new HashMap<>();
     private static final Map<UUID, Deque<ScyllaLightningFan>> SCYLLA_FAN_QUEUES = new HashMap<>();
     private static final Map<UUID, GrabSequence> GRAB_SEQUENCES = new HashMap<>();
+    private static final Map<UUID, GrabAxeSequence> GRAB_AXE_SEQUENCES = new HashMap<>();
 
     public BossEnhancementMod() {
     }
@@ -114,6 +115,10 @@ public final class BossEnhancementMod {
                     attacker = entity;
                 }
             }
+            if (isEnhanced(attacker, IGNIS_ID) && attacker instanceof LivingEntity ignis) {
+                applyBlazingBrand(event.getEntity());
+                return;
+            }
             if (!isEnhanced(attacker, MALEDICTUS_ID)
                     || !(attacker instanceof LivingEntity boss)) {
                 return;
@@ -122,9 +127,11 @@ public final class BossEnhancementMod {
             String directName = direct == null ? "" : direct.getClass().getSimpleName();
             if (directName.equals("Phantom_Halberd_Entity")
                     || directName.equals("Phantom_Axe_Entity")) {
-                // This event occurs after armor/resistance mitigation, so one health
-                // point here is exactly half a heart regardless of armor.
-                event.setAmount(1.0F);
+                // Normalize the phantom-axe hit to 5% of the target's maximum health.
+                event.setAmount(event.getEntity().getMaxHealth() * 0.05F);
+            } else if (directName.equals("Phantom_Arrow_Entity")) {
+                // Phantom arrows deal 10% of the target's maximum health.
+                event.setAmount(event.getEntity().getMaxHealth() * 0.10F);
             }
 
             if (getInt(invoke(boss, "getRageMeter"), 0) >= 5) {
@@ -166,7 +173,8 @@ public final class BossEnhancementMod {
             }
 
             // During the grab sequence, only the currently selected player may be hit.
-            if (getInt(invoke(boss, "getAttackState"), -1) == 29) {
+            int grabState = getInt(invoke(boss, "getAttackState"), -1);
+            if (grabState == 29 || grabState == 33) {
                 GrabSequence sequence = GRAB_SEQUENCES.get(boss.getUUID());
                 if (sequence != null && sequence.currentTarget != null) {
                     if (!event.getEntity().getUUID().equals(sequence.currentTarget)) {
@@ -232,6 +240,7 @@ public final class BossEnhancementMod {
                 enqueueHalberdLine(boss, gameTime);
             }
             processHalberdLines(boss, gameTime);
+            processGrabAxeSequence(boss, gameTime);
 
             // Grab finisher: retain the visual vortex, but resolve one fixed
             // 10-heart area hit for nearby players except the player being held.
@@ -241,54 +250,39 @@ public final class BossEnhancementMod {
                     LAST_GRAB_VORTEX_TRIGGER.put(bossId, vortexKey);
                     GrabSequence activeGrab = GRAB_SEQUENCES.get(bossId);
                     UUID heldTargetId = activeGrab == null ? null : activeGrab.currentTarget;
-                    spawnGrabVortex(level, boss, heldTargetId);
+                    spawnGrabVortex(level, boss, heldTargetId, gameTime);
                 }
             }
             handleGrabSequence(level, boss, state, attackTick);
         }
 
-        private static void spawnGrabVortex(ServerLevel level, LivingEntity boss, UUID heldTargetId) {
-            Set<UUID> heldPlayers = new HashSet<>();
-            if (heldTargetId != null) {
-                heldPlayers.add(heldTargetId);
-            }
-            for (Entity passenger : boss.getPassengers()) {
-                if (passenger instanceof Player) {
-                    heldPlayers.add(passenger.getUUID());
-                }
+        private static void spawnGrabVortex(ServerLevel level, LivingEntity boss,
+                                             UUID heldTargetId, long gameTime) {
+            // Replace the old spiral with eight straight phantom-halberd lanes.
+            // Each lane grows from the boss outward, one block every four ticks.
+            GRAB_AXE_SEQUENCES.put(boss.getUUID(),
+                    new GrabAxeSequence(boss.getX(), boss.getZ(), gameTime));
+        }
+
+        private static void processGrabAxeSequence(LivingEntity boss, long gameTime) {
+            GrabAxeSequence sequence = GRAB_AXE_SEQUENCES.get(boss.getUUID());
+            if (sequence == null || gameTime < sequence.nextSpawnAt) {
+                return;
             }
 
-            // The phantom-axe spiral expands to a 40-block diameter (20-block radius).
-            // The area damage is applied once at the finisher impact, not per particle tick.
-            for (int ring = 1; ring <= 20; ring++) {
-                double radius = ring;
-                for (int point = 0; point < 32; point++) {
-                    double angle = point * (Math.PI * 2.0D / 32.0D)
-                            + ring * 0.22D;
-                    double x = boss.getX() + Math.cos(angle) * radius;
-                    double z = boss.getZ() + Math.sin(angle) * radius;
-                    double y = boss.getY() + 0.18D + (ring % 3) * 0.08D;
-                    level.sendParticles(new DustParticleOptions(
-                                    new Vector3f(0.42F, 0.12F, 0.72F), 1.25F),
-                            x, y, z, 1, 0.025D, 0.02D, 0.025D, 0.0D);
-                    if (point % 4 == 0) {
-                        level.sendParticles(net.minecraft.core.particles.ParticleTypes.REVERSE_PORTAL,
-                                x, y + 0.08D, z, 1, 0.03D, 0.04D, 0.03D, 0.0D);
-                        level.sendParticles(net.minecraft.core.particles.ParticleTypes.SWEEP_ATTACK,
-                                x, y + 0.16D, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-                    }
-                }
+            for (int direction = 0; direction < 8; direction++) {
+                double angle = direction * Math.PI / 4.0D;
+                double x = sequence.originX + Math.cos(angle) * sequence.nextDistance;
+                double z = sequence.originZ + Math.sin(angle) * sequence.nextDistance;
+                // Reuse Maledictus's native ground-spawned phantom weapon entity.
+                invoke(boss, "spawnHalberd", x, z,
+                        boss.getY() - 5.0D, boss.getY() + 3.0D, (float) angle, 0);
             }
 
-            double radiusSqr = 30.0D * 30.0D;
-            for (Player player : level.players()) {
-                if (!player.isAlive() || player.isSpectator() || player.isCreative()
-                        || heldPlayers.contains(player.getUUID())
-                        || player.distanceToSqr(boss.getX(), boss.getY(), boss.getZ()) > radiusSqr) {
-                    continue;
-                }
-                // Magic damage bypasses ordinary armor; 20 health points = 10 hearts.
-                player.hurt(boss.damageSources().magic(), 20.0F);
+            sequence.nextDistance++;
+            sequence.nextSpawnAt = gameTime + 4L;
+            if (sequence.nextDistance > 15) {
+                GRAB_AXE_SEQUENCES.remove(boss.getUUID());
             }
         }
 
@@ -985,6 +979,19 @@ public final class BossEnhancementMod {
             this.originX = originX;
             this.originZ = originZ;
             this.yaw = yaw;
+            this.nextSpawnAt = gameTime;
+        }
+    }
+
+    private static final class GrabAxeSequence {
+        private final double originX;
+        private final double originZ;
+        private int nextDistance = 1;
+        private long nextSpawnAt;
+
+        private GrabAxeSequence(double originX, double originZ, long gameTime) {
+            this.originX = originX;
+            this.originZ = originZ;
             this.nextSpawnAt = gameTime;
         }
     }
