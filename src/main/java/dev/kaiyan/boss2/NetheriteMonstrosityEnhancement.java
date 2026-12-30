@@ -404,7 +404,7 @@ public final class NetheriteMonstrosityEnhancement {
             double dz = player.getZ() - wave.z;
             double distance = Math.sqrt(dx * dx + dz * dz);
             if (distance <= radius + 0.75D && distance <= 20.0D) {
-                player.setSecondsOnFire(5);
+                player.setSecondsOnFire(10);
                 wave.ignited.add(player.getUUID());
             }
         }
