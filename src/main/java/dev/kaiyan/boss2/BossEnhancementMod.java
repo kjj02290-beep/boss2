@@ -114,10 +114,6 @@ public final class BossEnhancementMod {
                     attacker = entity;
                 }
             }
-            if (isEnhanced(attacker, IGNIS_ID) && attacker instanceof LivingEntity ignis) {
-                applyBlazingBrand(event.getEntity());
-                return;
-            }
             if (!isEnhanced(attacker, MALEDICTUS_ID)
                     || !(attacker instanceof LivingEntity boss)) {
                 return;
