@@ -1,15 +1,18 @@
 package dev.kaiyan.boss2;
 
 import com.mojang.logging.LogUtils;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -36,6 +39,7 @@ import java.util.UUID;
 public final class IgnisEnhancement {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String BOSS_ID = "cataclysm:ignis";
+    private static final UUID PHASE_THREE_SPEED_ID = UUID.fromString("e71d9b8e-1c9d-4a54-9a27-3d34a2c6e901");
     private static final DustParticleOptions SLASH_DUST =
             new DustParticleOptions(new Vector3f(1.0F, 0.08F, 0.025F), 1.8F);
     private static final DustParticleOptions BLUE_SLASH_DUST =
@@ -95,6 +99,20 @@ public final class IgnisEnhancement {
         int animationTick = readIntMethod(boss, "getAnimationTick", -1);
         int phase = readIntMethod(boss, "getBossPhase", 0);
 
+        applyPhaseThreeSpeed(boss, phase >= 2);
+        if (phase >= 2) {
+            // Phase three chains attacks without the normal cooldown pauses.
+            for (String field : new String[]{"air_smash_cooldown", "body_check_cooldown",
+                    "poke_cooldown", "counter_strike_cooldown", "horizontal_small_swing_cooldown",
+                    "horizontal_swing_cooldown", "magic_cooldown", "earth_shudders_cooldown",
+                    "sword_dance_cooldown", "reinforced_smash_cooldown", "ultimate_cooldown"}) {
+                setIntField(boss, field, 0);
+            }
+        }
+        if (boss.tickCount % 20 == 0) {
+            clearNearbyFireBlocks(level, boss, phase > 0);
+        }
+
         if (phase >= 2 && boss.tickCount % 2 == 0) {
             drawPhaseThreeWings(level, boss);
         }
@@ -108,6 +126,9 @@ public final class IgnisEnhancement {
                     String key = animation + ":" + frame + ":" + (boss.tickCount - animationTick);
                     if (!key.equals(LAST_HIT_FRAME.get(boss.getUUID()))) {
                         LAST_HIT_FRAME.put(boss.getUUID(), key);
+                        if (animation.startsWith("REINFORCED_SMASH_IN_AIR") && frame == 53) {
+                            createFourDirectionalFlameStrikes(level, boss, phase > 0);
+                        }
                         if (!animation.toUpperCase(java.util.Locale.ROOT).contains("SHIELD")) {
                             createSlashWave(level, boss, phase);
                         }
@@ -118,6 +139,141 @@ public final class IgnisEnhancement {
         }
 
         processSlashWaves(level, boss);
+    }
+
+    private static void createFourDirectionalFlameStrikes(ServerLevel level, LivingEntity boss, boolean soul) {
+        // Reuse Ignis's native Flame_Strike_Entity: four straight rows, ten circles per row.
+        double[][] directions = {{1.0D, 0.0D}, {-1.0D, 0.0D}, {0.0D, 1.0D}, {0.0D, -1.0D}};
+        double minY = boss.getY() - 8.0D;
+        double maxY = boss.getY() + 8.0D;
+        float damage = (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * 2.0D);
+
+        for (double[] direction : directions) {
+            for (int distance = 1; distance <= 10; distance++) {
+                double x = boss.getX() + direction[0] * distance;
+                double z = boss.getZ() + direction[1] * distance;
+                if (invokeFlameStrike(boss, x, z, minY, maxY, 0.0F,
+                        30, 68, 0, 5.0F, soul)) {
+                    tuneFlameStrikeDamage(level, boss, x, z, minY, maxY, damage);
+                }
+            }
+        }
+    }
+
+    private static boolean invokeFlameStrike(LivingEntity boss, double x, double z,
+                                             double minY, double maxY, float rotation,
+                                             int duration, int wait, int delay, float radius, boolean soul) {
+        for (Class<?> type = boss.getClass(); type != null; type = type.getSuperclass()) {
+            for (Method method : type.getDeclaredMethods()) {
+                if (!method.getName().equals("spawnFlameStrike") || method.getParameterCount() != 10) {
+                    continue;
+                }
+                try {
+                    method.setAccessible(true);
+                    method.invoke(boss, x, z, minY, maxY, rotation,
+                            duration, wait, delay, radius, soul);
+                    return true;
+                } catch (Throwable throwable) {
+                    reportOnce("invoke-native-flame-strike", throwable);
+                    return false;
+                }
+            }
+        }
+        reportOnce("native-flame-strike-not-found",
+                new NoSuchMethodException("Ignis.spawnFlameStrike"));
+        return false;
+    }
+
+    private static void tuneFlameStrikeDamage(ServerLevel level, LivingEntity boss,
+                                              double x, double z, double minY, double maxY,
+                                              float damage) {
+        AABB search = new AABB(x - 1.0D, minY - 1.0D, z - 1.0D,
+                x + 1.0D, maxY + 1.0D, z + 1.0D);
+        for (Entity entity : level.getEntitiesOfClass(Entity.class, search)) {
+            if (!entity.getClass().getSimpleName().equals("Flame_Strike_Entity")
+                    || invoke(entity, "getOwner") != boss
+                    || entity.distanceToSqr(x, entity.getY(), z) > 1.0D) {
+                continue;
+            }
+            invokeWithArgs(entity, "setDamage", damage);
+            invokeWithArgs(entity, "setHpDamage", 0.0F);
+        }
+    }
+
+    private static void clearNearbyFireBlocks(ServerLevel level, LivingEntity boss, boolean soul) {
+        // Only ordinary minecraft:fire is removed; soul fire and lava are untouched.
+        int centerX = net.minecraft.util.Mth.floor(boss.getX());
+        int centerY = net.minecraft.util.Mth.floor(boss.getY());
+        int centerZ = net.minecraft.util.Mth.floor(boss.getZ());
+        int removed = 0;
+        for (int x = centerX - 30; x <= centerX + 30 && removed < 12; x++) {
+            for (int z = centerZ - 30; z <= centerZ + 30 && removed < 12; z++) {
+                int dx = x - centerX;
+                int dz = z - centerZ;
+                if (dx * dx + dz * dz > 30 * 30) {
+                    continue;
+                }
+                for (int y = centerY - 4; y <= centerY + 6 && removed < 12; y++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (!level.getBlockState(pos).is(Blocks.FIRE)) {
+                        continue;
+                    }
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+                    invokeFlameStrike(boss, x + 0.5D, z + 0.5D,
+                            y - 2.0D, y + 3.0D, 0.0F, 10, 0, 0, 2.0F, soul);
+                    removed++;
+                }
+            }
+        }
+    }
+
+    private static void applyPhaseThreeSpeed(LivingEntity boss, boolean enabled) {
+        var attribute = boss.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (attribute == null) {
+            return;
+        }
+        if (enabled) {
+            if (attribute.getModifier(PHASE_THREE_SPEED_ID) == null) {
+                attribute.addTransientModifier(new AttributeModifier(PHASE_THREE_SPEED_ID,
+                        "boss2.ignis.phase3_speed", 0.20D, AttributeModifier.Operation.MULTIPLY_TOTAL));
+            }
+        } else if (attribute.getModifier(PHASE_THREE_SPEED_ID) != null) {
+            attribute.removeModifier(PHASE_THREE_SPEED_ID);
+        }
+    }
+
+    private static void setIntField(Object target, String name, int value) {
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                field.setInt(target, value);
+                return;
+            } catch (NoSuchFieldException ignored) {
+            } catch (Throwable throwable) {
+                reportOnce("set-field-" + name, throwable);
+                return;
+            }
+        }
+    }
+
+    private static Object invokeWithArgs(Object target, String name, Object... args) {
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            for (Method method : type.getDeclaredMethods()) {
+                if (!method.getName().equals(name) || method.getParameterCount() != args.length) {
+                    continue;
+                }
+                try {
+                    method.setAccessible(true);
+                    return method.invoke(target, args);
+                } catch (IllegalArgumentException ignored) {
+                } catch (Throwable throwable) {
+                    reportOnce("invoke-args-" + name, throwable);
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 
     private static void createSlashWave(ServerLevel level, LivingEntity boss, int phase) {
@@ -213,7 +369,8 @@ public final class IgnisEnhancement {
                 double rootZ = boss.getZ() + sideZ * wingSide * 0.42D + backZ * 0.25D;
                 double centerX = rootX + outwardX * span + depthX * sweep;
                 double centerZ = rootZ + outwardZ * span + depthZ * sweep;
-                double centerY = baseY + outerLift + flap * (0.12D + progress * 0.24D);
+                double centerY = baseY + 0.70D + progress * 0.45D + outerLift
+                        + flap * (0.12D + progress * 0.24D);
 
                 // Feather ribs fill the inner membrane instead of adding thickness to the outline.
                 for (int feather = 3; feather <= 9; feather++) {
@@ -241,6 +398,7 @@ public final class IgnisEnhancement {
         if (isEnhancedIgnis(entity)) {
             LAST_HIT_FRAME.remove(entity.getUUID());
             ACTIVE_WAVES.remove(entity.getUUID());
+            applyPhaseThreeSpeed(entity, false);
         }
     }
 
