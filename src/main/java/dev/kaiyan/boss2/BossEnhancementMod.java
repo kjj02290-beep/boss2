@@ -130,18 +130,48 @@ public final class BossEnhancementMod {
                     || !(attacker instanceof LivingEntity boss)) {
                 return;
             }
-            if (directName.equals("Phantom_Arrow_Entity")) {
-                // Fixed one-heart damage (2 health points), after armor mitigation.
+            if (isMaledictusPhantomArrow(direct)) {
+                // Every phantom arrow hit deals exactly one heart.
                 event.setAmount(2.0F);
-            } else if (directName.equals("Phantom_Halberd_Entity")
-                    || directName.equals("Phantom_Axe_Entity")) {
-                // Fixed half-heart damage (1 health point), after armor mitigation.
+            } else if (isMaledictusPhantomAxe(direct)) {
+                // Every phantom axe/halberd hit deals exactly half a heart,
+                // including ordinary attacks and the post-grab eight-way pattern.
                 event.setAmount(1.0F);
             }
 
             if (getInt(invoke(boss, "getRageMeter"), 0) >= 5) {
                 applyBlazingBrand(event.getEntity());
             }
+        }
+
+        private static boolean isMaledictusPhantomArrow(Entity direct) {
+            if (direct == null) {
+                return false;
+            }
+            String name = direct.getClass().getSimpleName();
+            if (name.equals("Phantom_Arrow_Entity")) {
+                return true;
+            }
+            var key = BuiltInRegistries.ENTITY_TYPE.getKey(direct.getType());
+            return key != null && key.getNamespace().equals("cataclysm")
+                    && key.getPath().equals("phantom_arrow");
+        }
+
+        private static boolean isMaledictusPhantomAxe(Entity direct) {
+            if (direct == null) {
+                return false;
+            }
+
+            // Cataclysm names the ground-rising phantom axe entity Phantom_Halberd_Entity.
+            // Check the entity type as well as class names so every spawned instance is covered.
+            String name = direct.getClass().getSimpleName();
+            if (name.equals("Phantom_Halberd_Entity") || name.equals("Phantom_Axe_Entity")) {
+                return true;
+            }
+            var key = BuiltInRegistries.ENTITY_TYPE.getKey(direct.getType());
+            return key != null && key.getNamespace().equals("cataclysm")
+                    && (key.getPath().equals("phantom_halberd")
+                    || key.getPath().equals("phantom_axe"));
         }
 
         private static void applyBlazingBrand(LivingEntity target) {
