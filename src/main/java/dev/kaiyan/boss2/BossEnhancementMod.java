@@ -114,12 +114,22 @@ public final class BossEnhancementMod {
                     attacker = entity;
                 }
             }
+            String directName = direct == null ? "" : direct.getClass().getSimpleName();
+
+            // Ignis's native Flame_Strike_Entity already applies Blazing Brand
+            // for 200 ticks and increments its amplifier on each successful hit.
+            // Apply the same 10-second stacking behavior to every other Ignis attack.
+            if (isEnhanced(attacker, IGNIS_ID)) {
+                if (!directName.equals("Flame_Strike_Entity")) {
+                    applyBlazingBrand(event.getEntity(), 200, 4);
+                }
+                return;
+            }
+
             if (!isEnhanced(attacker, MALEDICTUS_ID)
                     || !(attacker instanceof LivingEntity boss)) {
                 return;
             }
-
-            String directName = direct == null ? "" : direct.getClass().getSimpleName();
             if (directName.equals("Phantom_Halberd_Entity")
                     || directName.equals("Phantom_Axe_Entity")) {
                 // This event occurs after armor/resistance mitigation, so one health
@@ -133,6 +143,10 @@ public final class BossEnhancementMod {
         }
 
         private static void applyBlazingBrand(LivingEntity target) {
+            applyBlazingBrand(target, 100, 255);
+        }
+
+        private static void applyBlazingBrand(LivingEntity target, int durationTicks, int maxAmplifier) {
             try {
                 Class<?> modEffect = Class.forName("com.github.L_Ender.cataclysm.init.ModEffect");
                 Field effectField = modEffect.getField("EFFECTBLAZING_BRAND");
@@ -143,10 +157,12 @@ public final class BossEnhancementMod {
                 }
 
                 MobEffectInstance current = target.getEffect(effect);
-                int amplifier = current == null ? 0 : Math.min(255, current.getAmplifier() + 1);
-                target.addEffect(new MobEffectInstance(effect, 100, amplifier, false, true, true));
+                int amplifier = current == null ? 0
+                        : Math.min(maxAmplifier, current.getAmplifier() + 1);
+                target.addEffect(new MobEffectInstance(
+                        effect, durationTicks, amplifier, false, true, true));
             } catch (Throwable throwable) {
-                reportReflectionError("Apply Maledictus Blazing Brand", throwable);
+                reportReflectionError("Apply Blazing Brand", throwable);
             }
         }
 
