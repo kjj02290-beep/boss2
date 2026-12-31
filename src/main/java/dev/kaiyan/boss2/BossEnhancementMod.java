@@ -292,7 +292,7 @@ public final class BossEnhancementMod {
 
             int rageStacks = Math.max(0, Math.min(5, getInt(invoke(boss, "getRageMeter"), 0)));
             if (boss.getHealth() <= boss.getMaxHealth() * 0.50F && boss.tickCount % 2 == 0) {
-                drawMaledictusWingOutline(level, boss);
+                drawMaledictusSideSparks(level, boss);
             }
             if (rageStacks >= 5 && boss.tickCount % 2 == 0) {
                 drawRageAura(level, boss);
@@ -599,57 +599,27 @@ public final class BossEnhancementMod {
             return entity instanceof Player player && player.isAlive() ? player : null;
         }
 
-        private static void drawMaledictusWingOutline(ServerLevel level, LivingEntity boss) {
-            // Particle surface follows the two hinged wing panels: inner panel and animated outer panel.
-            // The idle fold is animated continuously so the effect does not remain a static chevron.
+        private static void drawMaledictusSideSparks(ServerLevel level, LivingEntity boss) {
+            // Do not trace or fill the wings. Show only a few isolated mint glints
+            // just outside the left and right sides of the boss.
             double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
             double sideX = Math.cos(yaw);
             double sideZ = Math.sin(yaw);
             double backX = Math.sin(yaw);
             double backZ = -Math.cos(yaw);
-            double cycle = (boss.tickCount % 40) / 40.0D * Math.PI * 2.0D;
-            double flap = Math.sin(cycle);
-            double idleAmount = 0.5D - 0.5D * Math.cos(cycle);
-            double baseY = boss.getY() + 0.40D;
+            double baseY = boss.getY() + boss.getBbHeight() * 0.48D;
+            double drift = Math.sin(boss.tickCount * 0.16D) * 0.12D;
 
             for (int wingSide : new int[]{-1, 1}) {
-                double rootYaw = Math.toRadians((wingSide < 0 ? 22.5D : -22.5D)
-                        + wingSide * flap * 7.0D);
-                double tipYaw = Math.toRadians((wingSide < 0 ? -42.5D : 40.0D) * idleAmount
-                        + wingSide * flap * 13.0D);
+                for (int i = 0; i < 4; i++) {
+                    double outward = boss.getBbWidth() * 0.5D + 0.30D + i * 0.32D;
+                    double rear = (i % 2 == 0 ? -0.32D : 0.28D) + drift;
+                    double x = boss.getX() + sideX * wingSide * outward + backX * rear;
+                    double z = boss.getZ() + sideZ * wingSide * outward + backZ * rear;
+                    double y = baseY + (i % 3) * 0.32D + Math.sin(boss.tickCount * 0.11D + i) * 0.08D;
 
-                // Restrict the effect to the outer marked wing membrane, not the whole wing.
-                for (int spanStep = 0; spanStep <= 34; spanStep++) {
-                    double span = 2.1875D + 2.9375D * spanStep / 34.0D;
-                    double outerProgress = Math.max(0.0D,
-                            Math.min(1.0D, (span - 2.1875D) / 2.9375D));
-                    double panelYaw = rootYaw + tipYaw * outerProgress;
-                    double cos = Math.cos(panelYaw);
-                    double sin = Math.sin(panelYaw);
-                    double outwardX = sideX * wingSide * cos + backX * sin;
-                    double outwardZ = sideZ * wingSide * cos + backZ * sin;
-                    double depthX = backX * cos - sideX * wingSide * sin;
-                    double depthZ = backZ * cos - sideZ * wingSide * sin;
-                    double panelLift = flap * (0.12D + outerProgress * 0.22D);
-                    double panelCenterY = baseY + 0.0625D + outerProgress * 0.5D + panelLift;
-
-                    // Fill the red-marked membrane area, then trace its feather-like ribs.
-                    for (int rib = 2; rib <= 8; rib++) {
-                        double across = 0.5D - rib / 10.0D;
-                        double vertical = across * 3.625D;
-                        double x = boss.getX() + sideX * wingSide * 0.1875D
-                                + outwardX * span + depthX * (0.10D + across * 0.10D);
-                        double z = boss.getZ() + sideZ * wingSide * 0.1875D
-                                + outwardZ * span + depthZ * (0.10D + across * 0.10D);
-                        double y = panelCenterY + vertical;
-
-                        level.sendParticles(MALEDICTUS_WING_MINT, x, y, z,
-                                1, 0.002D, 0.003D, 0.002D, 0.0D);
-                        if (rib == 2 || rib == 8 || (spanStep + rib) % 4 == 0) {
-                            level.sendParticles(net.minecraft.core.particles.ParticleTypes.SOUL_FIRE_FLAME,
-                                    x, y, z, 1, 0.008D, 0.012D, 0.008D, 0.0D);
-                        }
-                    }
+                    level.sendParticles(MALEDICTUS_WING_MINT, x, y, z,
+                            1, 0.006D, 0.012D, 0.006D, 0.0D);
                 }
             }
         }
