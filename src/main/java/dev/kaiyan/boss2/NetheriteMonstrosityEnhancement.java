@@ -49,8 +49,8 @@ public final class NetheriteMonstrosityEnhancement {
     private static final String FLAME_JET_CLASS =
             "com.github.L_Ender.cataclysm.entity.projectile.Flame_Jet_Entity";
 
-    private static final int CRATER_LIFETIME_TICKS = 15 * 20;
-    private static final int GROUND_PILLAR_LIFETIME_TICKS = 20 * 20;
+    private static final int CRATER_LIFETIME_TICKS = 40 * 20;
+    private static final int GROUND_PILLAR_LIFETIME_TICKS = 40 * 20;
     private static final long PILLAR_PULSE_INTERVAL_TICKS = 4L;
     private static final ResourceLocation FLAME_JET_PARTICLE_ID = new ResourceLocation("cataclysm", "flame_jet");
     private static final Map<UUID, CraterField> CRATERS = new HashMap<>();
@@ -159,27 +159,24 @@ public final class NetheriteMonstrosityEnhancement {
     }
 
     private static void createPersistentCrater(ServerLevel level, LivingEntity boss) {
-        List<CraterPoint> points = new ArrayList<>(64);
+        List<CraterPoint> points = new ArrayList<>(5);
 
-        // Four concentric rings, each with sixteen evenly spaced ground pillars.
-        // The rings now span from 2 to 20 blocks from the boss.
-        for (int ring = 0; ring < 4; ring++) {
-            double distance = 2.0D + ring * 6.0D;
-            for (int step = 0; step < 16; step++) {
-                double angle = Math.PI * 2.0D * step / 16.0D;
-                double x = boss.getX() + Math.cos(angle) * distance;
-                double z = boss.getZ() + Math.sin(angle) * distance;
-                double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
+        // Five persistent pillars form a compact plus: one center and four cardinal arms.
+        double[][] offsets = {
+                {0.0D, 0.0D}, {0.0D, -3.0D}, {0.0D, 3.0D},
+                {-3.0D, 0.0D}, {3.0D, 0.0D}
+        };
+        for (double[] offset : offsets) {
+            double x = boss.getX() + offset[0];
+            double z = boss.getZ() + offset[1];
+            double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
+            points.add(new CraterPoint(x, groundY, z));
 
-                points.add(new CraterPoint(x, groundY, z));
-
-                // Keep the eruption particles anchored to the same floor surface as the hit area.
-                level.sendParticles(ParticleTypes.LAVA,
-                        x, groundY + 0.25D, z, 4, 0.22D, 0.18D, 0.22D, 0.0D);
-                spawnFlamePillarParticle(level, x, groundY, z);
-                level.sendParticles(ParticleTypes.SMOKE,
-                        x, groundY + 0.65D, z, 2, 0.18D, 0.25D, 0.18D, 0.01D);
-            }
+            level.sendParticles(ParticleTypes.LAVA,
+                    x, groundY + 0.25D, z, 4, 0.22D, 0.18D, 0.22D, 0.0D);
+            spawnFlamePillarParticle(level, x, groundY, z);
+            level.sendParticles(ParticleTypes.SMOKE,
+                    x, groundY + 0.65D, z, 2, 0.18D, 0.25D, 0.18D, 0.01D);
         }
 
         long now = level.getGameTime();
@@ -301,7 +298,7 @@ public final class NetheriteMonstrosityEnhancement {
             }
 
             wave.nextDistance++;
-            wave.nextSpawnAt = gameTime + 8L; // 0.4 seconds between adjacent columns
+            wave.nextSpawnAt = gameTime + 2L; // 0.1 seconds between adjacent columns
             if (wave.nextDistance > 15) {
                 waves.remove();
             }
@@ -324,20 +321,18 @@ public final class NetheriteMonstrosityEnhancement {
         double perpendicularX = -axisZ;
         double perpendicularZ = axisX;
 
-        // Ten fixed pillars in a cross: five along each arm, with a slight
-        // offset at the crossing so all ten pillars occupy distinct positions.
-        double[] firstArm = {-3.0D, -1.5D, 0.0D, 1.5D, 3.0D};
-        double[] secondArm = {-3.0D, -1.5D, 0.5D, 1.5D, 3.0D};
-        List<JetPosition> positions = new ArrayList<>(10);
-        for (double offset : firstArm) {
-            double x = centerX + axisX * offset;
-            double z = centerZ + axisZ * offset;
-            positions.add(new JetPosition(x, groundHeight(level, x, z, boss.getY() + 2.0D), z, (float) centerAngle));
-        }
-        for (double offset : secondArm) {
-            double x = centerX + perpendicularX * offset + axisX * 0.5D;
-            double z = centerZ + perpendicularZ * offset + axisZ * 0.5D;
-            positions.add(new JetPosition(x, groundHeight(level, x, z, boss.getY() + 2.0D), z, (float) centerAngle));
+        // Five fixed pillars form a plus: center, north, south, west and east.
+        // Keep the plus aligned to the world axes so its shape remains recognizable.
+        double[][] offsets = {
+                {0.0D, 0.0D}, {0.0D, -3.0D}, {0.0D, 3.0D},
+                {-3.0D, 0.0D}, {3.0D, 0.0D}
+        };
+        List<JetPosition> positions = new ArrayList<>(5);
+        for (double[] offset : offsets) {
+            double x = centerX + offset[0];
+            double z = centerZ + offset[1];
+            positions.add(new JetPosition(x,
+                    groundHeight(level, x, z, boss.getY() + 2.0D), z, (float) centerAngle));
         }
 
         GROUND_JET_SEQUENCES.put(boss.getUUID(),
