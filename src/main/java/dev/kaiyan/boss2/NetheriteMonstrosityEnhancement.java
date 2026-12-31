@@ -161,28 +161,29 @@ public final class NetheriteMonstrosityEnhancement {
     private static void createPersistentCrater(ServerLevel level, LivingEntity boss) {
         List<CraterPoint> points = new ArrayList<>(64);
 
-        for (int i = 0; i < 64; i++) {
-            double angle = Math.PI * 2.0D * i / 64.0D;
-            double distance = 2.0D + (i % 4) * 1.35D;
-            double x = boss.getX() + Math.cos(angle) * distance;
-            double z = boss.getZ() + Math.sin(angle) * distance;
-            double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
+        // Four concentric rings, each with sixteen evenly spaced ground pillars.
+        // The rings now span from 2 to 20 blocks from the boss.
+        for (int ring = 0; ring < 4; ring++) {
+            double distance = 2.0D + ring * 6.0D;
+            for (int step = 0; step < 16; step++) {
+                double angle = Math.PI * 2.0D * step / 16.0D;
+                double x = boss.getX() + Math.cos(angle) * distance;
+                double z = boss.getZ() + Math.sin(angle) * distance;
+                double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
 
-            points.add(new CraterPoint(x, groundY, z));
+                points.add(new CraterPoint(x, groundY, z));
 
-            // Keep the established eruption appearance at the moment it forms.
-            level.sendParticles(ParticleTypes.LAVA,
-                    x, groundY + 0.25D, z, 4, 0.22D, 0.18D, 0.22D, 0.0D);
-            spawnFlamePillarParticle(level, x, groundY, z);
-            level.sendParticles(ParticleTypes.SMOKE,
-                    x, groundY + 0.65D, z, 2, 0.18D, 0.25D, 0.18D, 0.01D);
+                // Keep the eruption particles anchored to the same floor surface as the hit area.
+                level.sendParticles(ParticleTypes.LAVA,
+                        x, groundY + 0.25D, z, 4, 0.22D, 0.18D, 0.22D, 0.0D);
+                spawnFlamePillarParticle(level, x, groundY, z);
+                level.sendParticles(ParticleTypes.SMOKE,
+                        x, groundY + 0.65D, z, 2, 0.18D, 0.25D, 0.18D, 0.01D);
+            }
         }
 
         long now = level.getGameTime();
         CRATERS.put(boss.getUUID(), new CraterField(now, now + CRATER_LIFETIME_TICKS, points));
-
-        // Keep the original eruption's immediate damage area and add the requested 3-second burn on hit.
-        damageRing(level, boss, 8.0D, 2.0D, 0.45F, 3);
     }
 
     private static void updateCrater(ServerLevel level, LivingEntity boss, long gameTime) {
@@ -196,6 +197,7 @@ public final class NetheriteMonstrosityEnhancement {
         }
 
         Set<UUID> playersInsideNow = new HashSet<>();
+        float repeatDamage = (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * 0.45D);
         for (Player player : level.players()) {
             if (!player.isAlive() || player.isSpectator()) {
                 continue;
@@ -211,10 +213,22 @@ public final class NetheriteMonstrosityEnhancement {
             if (!field.playersInside.contains(playerId)) {
                 player.setSecondsOnFire(3);
             }
+
+            Long lastDamageAt = field.lastDamageAt.get(playerId);
+            if (lastDamageAt == null || gameTime - lastDamageAt >= PILLAR_PULSE_INTERVAL_TICKS) {
+                // The field is designed to hit every 4 ticks, so do not let vanilla hurt-resistance
+                // frames silently turn the requested 0.2-second cadence into a much slower one.
+                resetInvulnerableTime(player);
+                if (player.hurt(boss.damageSources().mobAttack(boss), repeatDamage)) {
+                    field.lastDamageAt.put(playerId, gameTime);
+                    player.setSecondsOnFire(3);
+                }
+            }
         }
 
         field.playersInside.retainAll(playersInsideNow);
         field.playersInside.addAll(playersInsideNow);
+        field.lastDamageAt.keySet().retainAll(playersInsideNow);
 
         // Low-frequency ground particles make the crater visibly persist without placing or changing blocks.
         if ((gameTime - field.createdAt) % 10L == 0L) {
@@ -229,12 +243,12 @@ public final class NetheriteMonstrosityEnhancement {
     private static boolean isInsideCrater(Player player, List<CraterPoint> points) {
         AABB bounds = player.getBoundingBox();
         for (CraterPoint point : points) {
-            if (bounds.maxY < point.y - 0.35D || bounds.minY > point.y + 2.5D) {
+            if (bounds.maxY < point.y - 0.15D || bounds.minY > point.y + 3.55D) {
                 continue;
             }
             double dx = player.getX() - point.x;
             double dz = player.getZ() - point.z;
-            if (dx * dx + dz * dz <= 0.85D * 0.85D) {
+            if (dx * dx + dz * dz <= 1.0D * 1.0D) {
                 return true;
             }
         }
@@ -248,12 +262,9 @@ public final class NetheriteMonstrosityEnhancement {
     private static void processChargeJetSequence(ServerLevel level, LivingEntity boss,
                                                   long gameTime, int state, int attackTick) {
         UUID id = boss.getUUID();
+        boolean charging = state == 8 && attackTick >= 22;
         ChargeJetSequence sequence = CHARGE_JET_SEQUENCES.get(id);
-        if (state != 8 || attackTick < 22) {
-            CHARGE_JET_SEQUENCES.remove(id);
-            return;
-        }
-        if (sequence == null) {
+        if (sequence == null && charging) {
             beginChargeJetSequence(boss, gameTime);
             sequence = CHARGE_JET_SEQUENCES.get(id);
         }
@@ -261,9 +272,9 @@ public final class NetheriteMonstrosityEnhancement {
             return;
         }
 
-        // Start a new, independent side-spread every 0.3 seconds.
-        // Each wave captures the boss position and facing once; its pillars never follow the boss.
-        if (gameTime >= sequence.nextWaveAt) {
+        // Add a new pair of side rows every 0.3 seconds while the charge is active.
+        // Each captured row continues spawning after the boss finishes charging.
+        if (charging && gameTime >= sequence.nextWaveAt) {
             double bodyYaw = Math.toRadians(readBodyYaw(boss));
             sequence.waves.add(new ChargeJetWave(
                     boss.getX(), boss.getZ(),
@@ -290,10 +301,15 @@ public final class NetheriteMonstrosityEnhancement {
             }
 
             wave.nextDistance++;
-            wave.nextSpawnAt = gameTime + 8L; // 0.4 seconds between adjacent side pillars
-            if (wave.nextDistance > 10) {
+            wave.nextSpawnAt = gameTime + 8L; // 0.4 seconds between adjacent columns
+            if (wave.nextDistance > 15) {
                 waves.remove();
             }
+        }
+
+        // Do not truncate the last rows just because the charge animation has ended.
+        if (!charging && sequence.waves.isEmpty()) {
+            CHARGE_JET_SEQUENCES.remove(id);
         }
     }
 
@@ -346,7 +362,7 @@ public final class NetheriteMonstrosityEnhancement {
         float damageScale = (float) (sequence.damage
                 / Math.max(1.0D, boss.getAttributeValue(Attributes.ATTACK_DAMAGE)));
         for (JetPosition position : sequence.positions) {
-            spawnFlamePillarParticle(level, position.x, position.y + 0.08D, position.z);
+            spawnFlamePillarParticle(level, position.x, position.y, position.z);
             damagePoint(level, boss, position.x, position.y, position.z,
                     1.35D, damageScale, 0, damagedThisPulse);
         }
@@ -443,7 +459,7 @@ public final class NetheriteMonstrosityEnhancement {
                 double x = sequence.originX + dirX * offset[0] + sideX * offset[1];
                 double z = sequence.originZ + dirZ * offset[0] + sideZ * offset[1];
                 double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
-                spawnFlamePillarParticle(level, x, groundY + 0.08D, z);
+                spawnFlamePillarParticle(level, x, groundY, z);
                 damagePoint(level, boss, x, groundY, z, 1.15D,
                         0.28F, 10, sequence.damagedTargets);
             }
@@ -460,8 +476,10 @@ public final class NetheriteMonstrosityEnhancement {
         // Search down from the attack's local height instead of using a world-column heightmap.
         // A heightmap can select the cave roof when the attack is happening underground.
         BlockPos column = BlockPos.containing(x, 0.0D, z);
+        // Match Cataclysm's native spawnJet search: begin at its supplied maxY,
+        // not several blocks above it, where an overhead ledge could be mistaken for the floor.
         int startY = Math.min(level.getMaxBuildHeight() - 1,
-                net.minecraft.util.Mth.floor(referenceY + 4.0D));
+                net.minecraft.util.Mth.floor(referenceY));
         int minY = Math.max(level.getMinBuildHeight(), startY - 48);
 
         for (int y = startY; y >= minY; y--) {
@@ -559,11 +577,30 @@ public final class NetheriteMonstrosityEnhancement {
 
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area)) {
             if (target == boss || !target.isAlive() || boss.isAlliedTo(target)
-                    || !damagedTargets.add(target.getUUID())) {
+                    || damagedTargets.contains(target.getUUID())) {
                 continue;
             }
-            if (target.hurt(boss.damageSources().mobAttack(boss), damage) && fireSeconds > 0) {
-                target.setSecondsOnFire(fireSeconds);
+            resetInvulnerableTime(target);
+            if (target.hurt(boss.damageSources().mobAttack(boss), damage)) {
+                damagedTargets.add(target.getUUID());
+                if (fireSeconds > 0) {
+                    target.setSecondsOnFire(fireSeconds);
+                }
+            }
+        }
+    }
+
+    private static void resetInvulnerableTime(LivingEntity target) {
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                Field field = type.getDeclaredField("invulnerableTime");
+                field.setAccessible(true);
+                field.setInt(target, 0);
+                return;
+            } catch (NoSuchFieldException ignored) {
+            } catch (Throwable throwable) {
+                reportOnce("reset-invulnerable-time", throwable);
+                return;
             }
         }
     }
@@ -820,6 +857,7 @@ public final class NetheriteMonstrosityEnhancement {
         private final long expiresAt;
         private final List<CraterPoint> points;
         private final Set<UUID> playersInside = new HashSet<>();
+        private final Map<UUID, Long> lastDamageAt = new HashMap<>();
 
         private CraterField(long createdAt, long expiresAt, List<CraterPoint> points) {
             this.createdAt = createdAt;
