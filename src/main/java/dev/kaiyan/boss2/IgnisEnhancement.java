@@ -115,7 +115,7 @@ public final class IgnisEnhancement {
             clearNearbyFireBlocks(level, boss, phase > 0);
         }
 
-        if (phase >= 2 && boss.tickCount % 2 == 0) {
+        if (phase >= 2 && boss.tickCount % 3 == 0) {
             drawPhaseThreeWings(level, boss);
         }
 
@@ -351,50 +351,53 @@ public final class IgnisEnhancement {
         double backX = Math.sin(yaw);
         double backZ = -Math.cos(yaw);
         double baseY = boss.getY() + boss.getBbHeight() * 0.68D;
-        double flap = Math.sin(boss.tickCount * 0.14D);
+        double flap = Math.sin(boss.tickCount * 0.14D) * 0.07D;
 
         for (int wingSide : new int[]{-1, 1}) {
-            // The wing rises toward its OUTER TIP, not through a hump in the middle.
-            for (int spanStep = 0; spanStep <= 12; spanStep++) {
-                double progress = spanStep / 12.0D;
+            double rootX = boss.getX() + sideX * wingSide * 0.42D + backX * 0.20D;
+            double rootZ = boss.getZ() + sideZ * wingSide * 0.42D + backZ * 0.20D;
+
+            // Sparse upper/lower contours keep the blue wing silhouette readable
+            // without flooding the area with particles.
+            for (int step = 0; step <= 8; step++) {
+                double progress = step / 8.0D;
                 double span = 0.55D + progress * 4.65D;
                 double sweep = 0.12D + progress * 0.80D;
-                double wingAngle = flap * wingSide * progress * 0.045D;
-                double outwardX = sideX * wingSide * Math.cos(wingAngle) + backX * Math.sin(wingAngle);
-                double outwardZ = sideZ * wingSide * Math.cos(wingAngle) + backZ * Math.sin(wingAngle);
-                double depthX = backX * Math.cos(wingAngle) - sideX * wingSide * Math.sin(wingAngle);
-                double depthZ = backZ * Math.cos(wingAngle) - sideZ * wingSide * Math.sin(wingAngle);
-                double rootX = boss.getX() + sideX * wingSide * 0.42D + backX * 0.20D;
-                double rootZ = boss.getZ() + sideZ * wingSide * 0.42D + backZ * 0.20D;
+                double angle = flap * wingSide * progress * 0.04D;
+                double outwardX = sideX * wingSide * Math.cos(angle) + backX * Math.sin(angle);
+                double outwardZ = sideZ * wingSide * Math.cos(angle) + backZ * Math.sin(angle);
+                double depthX = backX * Math.cos(angle) - sideX * wingSide * Math.sin(angle);
+                double depthZ = backZ * Math.cos(angle) - sideZ * wingSide * Math.sin(angle);
                 double centerX = rootX + outwardX * span + depthX * sweep;
                 double centerZ = rootZ + outwardZ * span + depthZ * sweep;
-                double tipLift = 2.75D * Math.pow(progress, 2.15D);
-                double centerY = baseY + 0.12D + tipLift + flap * (0.06D + progress * 0.12D);
-                double featherWidth = 0.35D + Math.sin(progress * Math.PI) * 1.15D;
+                double centerY = baseY + 0.10D + 2.55D * Math.pow(progress, 2.1D)
+                        + flap * progress;
+                double featherWidth = 0.22D + Math.sin(progress * Math.PI) * 0.95D;
 
-                // Two staggered feather layers fill the wing surface instead of leaving a hollow outline.
-                for (int layer = 0; layer < 2; layer++) {
-                    double layerOffset = (layer == 0 ? -0.075D : 0.075D);
-                    for (int feather = 0; feather <= 6; feather++) {
-                        double across = feather / 6.0D;
-                        double featherBase = (across - 0.5D) * featherWidth + layerOffset;
-                        for (int segment = 0; segment <= 2; segment++) {
-                            double along = segment / 2.0D;
-                            double featherDepth = featherBase + along * 0.16D;
-                            double featherOutward = along * (0.22D + 0.12D * (1.0D - progress));
-                            double x = centerX + depthX * featherDepth + outwardX * featherOutward;
-                            double z = centerZ + depthZ * featherDepth + outwardZ * featherOutward;
-                            double y = centerY + (across - 0.5D) * 0.16D + along * 0.08D;
+                level.sendParticles(WING_DUST,
+                        centerX + depthX * featherWidth * 0.34D,
+                        centerY + featherWidth * 0.22D,
+                        centerZ + depthZ * featherWidth * 0.34D,
+                        1, 0.006D, 0.008D, 0.006D, 0.0D);
+                level.sendParticles(WING_DUST,
+                        centerX - depthX * featherWidth * 0.34D,
+                        centerY - featherWidth * 0.22D,
+                        centerZ - depthZ * featherWidth * 0.34D,
+                        1, 0.006D, 0.008D, 0.006D, 0.0D);
+            }
 
-                            level.sendParticles(WING_DUST, x, y, z,
-                                    1, 0.006D, 0.008D, 0.006D, 0.0D);
-                            if (segment == 2 && (feather + spanStep + layer) % 2 == 0) {
-                                level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,
-                                        x, y, z, 1, 0.012D, 0.018D, 0.012D, 0.001D);
-                            }
-                        }
-                    }
-                }
+            // Three short feather marks provide a little interior detail, with open space between them.
+            for (int feather = 0; feather < 3; feather++) {
+                double progress = 0.22D + feather * 0.23D;
+                double span = 0.55D + progress * 4.65D;
+                double sweep = 0.12D + progress * 0.80D;
+                double x = rootX + sideX * wingSide * span + backX * sweep;
+                double z = rootZ + sideZ * wingSide * span + backZ * sweep;
+                double y = baseY + 0.10D + 2.55D * Math.pow(progress, 2.1D) + flap * progress;
+                double featherX = x + backX * 0.52D - sideX * wingSide * 0.28D;
+                double featherZ = z + backZ * 0.52D - sideZ * wingSide * 0.28D;
+                level.sendParticles(WING_DUST, featherX, y - 0.12D, featherZ,
+                        1, 0.006D, 0.008D, 0.006D, 0.0D);
             }
         }
     }
