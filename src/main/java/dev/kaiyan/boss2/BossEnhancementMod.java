@@ -18,6 +18,7 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
@@ -63,6 +64,11 @@ public final class BossEnhancementMod {
             new DustParticleOptions(new Vector3f(0.98F, 0.055F, 0.025F), 1.85F);
     private static final DustParticleOptions MALEDICTUS_WING_MINT =
             new DustParticleOptions(new Vector3f(0.78F, 1.0F, 0.96F), 1.45F);
+    private static final DustParticleOptions SCYLLA_WING_DUST =
+            new DustParticleOptions(new Vector3f(0.23F, 0.83F, 0.91F), 1.35F);
+    private static final ResourceLocation MALEDICTUS_ABYSSAL_CURSE_ID =
+            new ResourceLocation("cataclysm", "abyssal_curse");
+    private static final String SCYLLA_CLOUD_RADIAL_MARKER = "boss2_scylla_cloud_radial";
 
     private static final Map<String, Double> CONFIG_CACHE = new HashMap<>();
     private static final Set<String> REPORTED_REFLECTION_ERRORS = new HashSet<>();
@@ -72,6 +78,8 @@ public final class BossEnhancementMod {
     private static final Map<UUID, String> LAST_GRAB_VORTEX_TRIGGER = new HashMap<>();
     private static final Map<UUID, Boolean> MALEDICTUS_FULL_STACK_ULTIMATE = new HashMap<>();
     private static final Set<UUID> MALEDICTUS_ULTIMATE_HEALED = new HashSet<>();
+    private static final Map<UUID, MaledictusUltimateWave> MALEDICTUS_ULTIMATE_WAVES = new HashMap<>();
+    private static final Map<UUID, Long> MALEDICTUS_FIXED_DAMAGE_TICKS = new HashMap<>();
     private static final Map<UUID, Long> LAST_SCYLLA_FAN_TRIGGER = new HashMap<>();
     private static final Map<UUID, Deque<ScyllaLightningFan>> SCYLLA_FAN_QUEUES = new HashMap<>();
     private static final Map<UUID, GrabSequence> GRAB_SEQUENCES = new HashMap<>();
@@ -113,10 +121,39 @@ public final class BossEnhancementMod {
         @SubscribeEvent
         public static void onLivingDeath(LivingDeathEvent event) {
             Entity entity = event.getEntity();
-            if (!isEnhanced(entity, SCYLLA_ID)) {
+            if (isEnhanced(entity, SCYLLA_ID)) {
+                clearScyllaWetness(entity);
+            }
+            if (isEnhanced(entity, MALEDICTUS_ID)) {
+                MALEDICTUS_ULTIMATE_WAVES.remove(entity.getUUID());
+                MALEDICTUS_FULL_STACK_ULTIMATE.remove(entity.getUUID());
+                MALEDICTUS_ULTIMATE_HEALED.remove(entity.getUUID());
+            }
+        }
+
+        @SubscribeEvent
+        public static void onScyllaThunderCloudSpearJoin(EntityJoinLevelEvent event) {
+            Entity projectile = event.getEntity();
+            if (projectile.level().isClientSide) {
                 return;
             }
-            clearScyllaWetness(entity);
+            String projectileName = projectile.getClass().getSimpleName();
+            if (!projectileName.equals("Water_Spear_Entity")
+                    && !projectileName.equals("Lightning_Spear_Entity")) {
+                return;
+            }
+            Object owner = invoke(projectile, "getOwner");
+            if (!(owner instanceof Entity scylla) || !isEnhanced(scylla, SCYLLA_ID)) {
+                return;
+            }
+            int state = getInt(invoke(scylla, "getAttackState"), -1);
+            int attackTick = getInt(readField(scylla, "attackTicks"), -1);
+            if (state == 9 && attackTick >= 115 && attackTick <= 145
+                    && !projectile.getPersistentData().getBoolean(SCYLLA_CLOUD_RADIAL_MARKER)) {
+                // Replace only the native target-aimed cloud volley; the eight-way custom
+                // lightning volley is marked before insertion and passes through unchanged.
+                event.setCanceled(true);
+            }
         }
 
         @SubscribeEvent
@@ -149,6 +186,15 @@ public final class BossEnhancementMod {
             }
             String directName = direct == null ? "" : direct.getClass().getSimpleName();
 
+            Long fixedUltimateTick = MALEDICTUS_FIXED_DAMAGE_TICKS.get(event.getEntity().getUUID());
+            if (fixedUltimateTick != null
+                    && fixedUltimateTick.longValue() == event.getEntity().level().getGameTime()) {
+                // Set the final post-mitigation amount so armor and resistance cannot
+                // change the requested five-heart Mass Effect shockwave damage.
+                event.setAmount(10.0F);
+                MALEDICTUS_FIXED_DAMAGE_TICKS.remove(event.getEntity().getUUID());
+            }
+
             // Ignis's native Flame_Strike_Entity already applies Blazing Brand
             // for 200 ticks and increments its amplifier on each successful hit.
             // Apply the same 10-second stacking behavior to every other Ignis attack.
@@ -173,7 +219,7 @@ public final class BossEnhancementMod {
             }
 
             if (getInt(invoke(boss, "getRageMeter"), 0) >= 5) {
-                applyBlazingBrand(event.getEntity());
+                applyAbyssalCurse(event.getEntity());
             }
         }
 
@@ -205,6 +251,23 @@ public final class BossEnhancementMod {
             return key != null && key.getNamespace().equals("cataclysm")
                     && (key.getPath().equals("phantom_halberd")
                     || key.getPath().equals("phantom_axe"));
+        }
+
+        private static void applyAbyssalCurse(LivingEntity target) {
+            MobEffect effect = BuiltInRegistries.MOB_EFFECT
+                    .getOptional(MALEDICTUS_ABYSSAL_CURSE_ID).orElse(null);
+            if (effect == null) {
+                if (REPORTED_REFLECTION_ERRORS.add("maledictus-abyssal-curse-missing")) {
+                    LOGGER.error("[Cataclysm Boss Enhancement] Effect cataclysm:abyssal_curse was not registered.");
+                }
+                return;
+            }
+
+            MobEffectInstance current = target.getEffect(effect);
+            // The requested first application is level 1; each later full-rage hit
+            // increases the level by one, capped at level 5, and refreshes 5 seconds.
+            int amplifier = current == null ? 1 : Math.min(5, current.getAmplifier() + 1);
+            target.addEffect(new MobEffectInstance(effect, 5 * 20, amplifier, false, true, true));
         }
 
         private static void applyBlazingBrand(LivingEntity target) {
@@ -307,6 +370,12 @@ public final class BossEnhancementMod {
                     // Full-stack Mass Effect restores 5% of maximum health.
                     boss.heal(boss.getMaxHealth() * 0.05F);
                 }
+                if (attackTick == 34 && !MALEDICTUS_ULTIMATE_WAVES.containsKey(bossId)) {
+                    // Start the 30-block expanding ring at Mass Effect's native impact frame.
+                    MALEDICTUS_ULTIMATE_WAVES.put(bossId,
+                            new MaledictusUltimateWave(boss.getX(), boss.getY() + 0.12D,
+                                    boss.getZ(), gameTime));
+                }
             } else {
                 // Cataclysm's native Mass Effect chance is 7% per rage stack (35% at 5).
                 // Clear its 150-tick cooldown while idle at full rage so the native
@@ -338,6 +407,49 @@ public final class BossEnhancementMod {
             }
             processGrabAxeSequence(boss, gameTime);
             handleGrabSequence(level, boss, state, attackTick);
+            processMaledictusUltimateWave(level, boss, gameTime);
+        }
+
+        private static void processMaledictusUltimateWave(ServerLevel level, LivingEntity boss, long gameTime) {
+            MaledictusUltimateWave wave = MALEDICTUS_ULTIMATE_WAVES.get(boss.getUUID());
+            if (wave == null) {
+                return;
+            }
+
+            double radius = Math.min(30.0D, gameTime - wave.startedAt + 1.0D);
+            int particleCount = Math.max(24, (int) Math.ceil(radius * 6.0D));
+            for (int i = 0; i < particleCount; i++) {
+                double angle = Math.PI * 2.0D * i / particleCount;
+                double x = wave.x + Math.cos(angle) * radius;
+                double z = wave.z + Math.sin(angle) * radius;
+                level.sendParticles(MALEDICTUS_WING_MINT,
+                        x, wave.y, z, 1, 0.025D, 0.035D, 0.025D, 0.0D);
+            }
+
+            for (Player player : level.players()) {
+                if (!player.isAlive() || player.isSpectator()
+                        || wave.hitTargets.contains(player.getUUID())) {
+                    continue;
+                }
+                double horizontalX = player.getX() - wave.x;
+                double horizontalZ = player.getZ() - wave.z;
+                double horizontalDistance = Math.sqrt(horizontalX * horizontalX + horizontalZ * horizontalZ);
+                if (horizontalDistance > radius + 0.75D
+                        || player.distanceToSqr(wave.x, wave.y, wave.z) > 30.0D * 30.0D) {
+                    continue;
+                }
+
+                wave.hitTargets.add(player.getUUID());
+                setIntField(player, "invulnerableTime", 0);
+                MALEDICTUS_FIXED_DAMAGE_TICKS.put(player.getUUID(), gameTime);
+                if (!player.hurt(boss.damageSources().magic(), 10.0F)) {
+                    MALEDICTUS_FIXED_DAMAGE_TICKS.remove(player.getUUID());
+                }
+            }
+
+            if (radius >= 30.0D) {
+                MALEDICTUS_ULTIMATE_WAVES.remove(boss.getUUID());
+            }
         }
 
         private static void spawnGrabFinisherImpact(ServerLevel level, LivingEntity boss, long gameTime) {
@@ -671,6 +783,14 @@ public final class BossEnhancementMod {
                 return;
             }
 
+            int scyllaPhase = getInt(invoke(boss, "isPhase"), 0);
+            if (scyllaPhase >= 2 && boss.tickCount % 3 == 0) {
+                drawScyllaWings(level, boss);
+            }
+            if (state == 9 && attackTick >= 115 && attackTick <= 145) {
+                spawnScyllaCloudRadialVolley(level, boss);
+            }
+
             // Keep native spear and non-repeating anchor behavior; only the custom
             // three-consecutive-leap sequence has been removed.
             if (state == 11 && attackTick == 27) {
@@ -700,6 +820,56 @@ public final class BossEnhancementMod {
                 processScyllaFanLightning(boss, gameTime);
             }
 
+        }
+
+        private static void drawScyllaWings(ServerLevel level, LivingEntity boss) {
+            double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
+            double sideX = Math.cos(yaw);
+            double sideZ = Math.sin(yaw);
+            double backX = Math.sin(yaw);
+            double backZ = -Math.cos(yaw);
+            double baseY = boss.getY() + boss.getBbHeight() * 0.76D;
+            double flap = Math.sin(boss.tickCount * 0.16D) * 0.08D;
+
+            for (int wingSide : new int[]{-1, 1}) {
+                double rootX = boss.getX() + sideX * wingSide * 0.46D + backX * 0.35D;
+                double rootZ = boss.getZ() + sideZ * wingSide * 0.46D + backZ * 0.35D;
+
+                // A slim outer contour rises near the shoulder and bends downward at the tip.
+                for (int step = 0; step <= 8; step++) {
+                    double progress = step / 8.0D;
+                    double span = 0.35D + progress * 3.65D;
+                    double sweep = 0.10D + progress * 0.62D;
+                    double x = rootX + sideX * wingSide * span + backX * sweep;
+                    double z = rootZ + sideZ * wingSide * span + backZ * sweep;
+                    double centerY = baseY + 0.35D * Math.sin(progress * Math.PI * 0.9D)
+                            - 1.35D * progress * progress + flap * progress;
+                    double width = 0.18D + 0.82D * Math.sin(progress * Math.PI * 0.82D);
+                    double upperY = centerY + width * 0.42D;
+                    double lowerY = centerY - width * 0.48D;
+
+                    level.sendParticles(SCYLLA_WING_DUST, x, upperY, z,
+                            1, 0.006D, 0.008D, 0.006D, 0.0D);
+                    level.sendParticles(SCYLLA_WING_DUST, x + backX * width * 0.24D,
+                            lowerY, z + backZ * width * 0.24D,
+                            1, 0.006D, 0.008D, 0.006D, 0.0D);
+                }
+
+                // A few short feather ribs add shape without filling the whole wing with particles.
+                for (int feather = 0; feather < 3; feather++) {
+                    double progress = 0.25D + feather * 0.22D;
+                    double span = 0.35D + progress * 3.65D;
+                    double sweep = 0.10D + progress * 0.62D;
+                    double x = rootX + sideX * wingSide * span + backX * sweep;
+                    double z = rootZ + sideZ * wingSide * span + backZ * sweep;
+                    double centerY = baseY + 0.35D * Math.sin(progress * Math.PI * 0.9D)
+                            - 1.35D * progress * progress + flap * progress;
+                    double featherX = x + backX * 0.48D - sideX * wingSide * 0.24D;
+                    double featherZ = z + backZ * 0.48D - sideZ * wingSide * 0.24D;
+                    level.sendParticles(SCYLLA_WING_DUST, featherX, centerY - 0.12D,
+                            featherZ, 1, 0.006D, 0.008D, 0.006D, 0.0D);
+                }
+            }
         }
 
         private static void updateScyllaWetness(ServerLevel level, LivingEntity boss) {
@@ -846,6 +1016,43 @@ public final class BossEnhancementMod {
                             ? owner.getUUID() : null));
             for (Entity wave : waves) {
                 wave.discard();
+            }
+        }
+
+        private static void spawnScyllaCloudRadialVolley(ServerLevel level, LivingEntity boss) {
+            double bodyYaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
+            double forwardAngle = bodyYaw + Math.PI / 2.0D;
+            double spawnX = boss.getX() + Math.cos(forwardAngle) * 0.2D;
+            double spawnY = boss.getY() + boss.getBbHeight() * 2.8D;
+            double spawnZ = boss.getZ() + Math.sin(forwardAngle) * 0.2D;
+            double damage = configNumber("Scylla", "SnakeDamage",
+                    boss.getAttributeValue(Attributes.ATTACK_DAMAGE));
+
+            for (int directionIndex = 0; directionIndex < 8; directionIndex++) {
+                double angle = forwardAngle + directionIndex * (Math.PI / 4.0D);
+                Vec3 direction = new Vec3(Math.cos(angle), -0.35D, Math.sin(angle)).normalize();
+                try {
+                    Class<?> spearClass = Class.forName(SCYLLA_LIGHTNING_SPEAR);
+                    Constructor<?> constructor = spearClass.getConstructor(
+                            LivingEntity.class, Vec3.class, Level.class, float.class, double.class);
+                    Entity spear = (Entity) constructor.newInstance(boss, direction, level,
+                            (float) damage, 1.0D);
+                    float yaw = (float) (Math.atan2(direction.z, direction.x) * (180.0D / Math.PI)) + 90.0F;
+                    float pitch = (float) -(Math.atan2(direction.y,
+                            Math.sqrt(direction.x * direction.x + direction.z * direction.z))
+                            * (180.0D / Math.PI));
+                    spear.moveTo(spawnX, spawnY, spawnZ, yaw, pitch);
+                    spear.getPersistentData().putBoolean(SCYLLA_CLOUD_RADIAL_MARKER, true);
+                    invoke(spear, "setAreaDamage", (float) configNumber("Scylla",
+                            "LightningAreaDamage", damage));
+                    invoke(spear, "setHpDamage", (float) configNumber("Scylla",
+                            "StormHpDamage", 0.0D));
+                    invoke(spear, "setAreaRadius", 2.0F);
+                    level.addFreshEntity(spear);
+                } catch (Throwable throwable) {
+                    reportReflectionError("Scylla thunder-cloud radial lightning spear", throwable);
+                    return;
+                }
             }
         }
 
@@ -1129,6 +1336,21 @@ public final class BossEnhancementMod {
     private static void reportReflectionError(String key, Throwable throwable) {
         if (REPORTED_REFLECTION_ERRORS.add(key)) {
             LOGGER.error("[Cataclysm Boss Enhancement] " + key, throwable);
+        }
+    }
+
+    private static final class MaledictusUltimateWave {
+        private final double x;
+        private final double y;
+        private final double z;
+        private final long startedAt;
+        private final Set<UUID> hitTargets = new HashSet<>();
+
+        private MaledictusUltimateWave(double x, double y, double z, long startedAt) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.startedAt = startedAt;
         }
     }
 
