@@ -757,7 +757,7 @@ public final class BossEnhancementMod {
             }
 
             int scyllaPhase = getInt(invoke(boss, "isPhase"), 0);
-            if (scyllaPhase >= 2 && boss.tickCount % 3 == 0) {
+            if (scyllaPhase >= 1 && boss.tickCount % 3 == 0) {
                 drawScyllaWings(level, boss);
             }
 
