@@ -18,7 +18,6 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
@@ -68,7 +67,6 @@ public final class BossEnhancementMod {
             new DustParticleOptions(new Vector3f(0.23F, 0.83F, 0.91F), 1.35F);
     private static final ResourceLocation MALEDICTUS_ABYSSAL_CURSE_ID =
             new ResourceLocation("cataclysm", "abyssal_curse");
-    private static final String SCYLLA_CLOUD_RADIAL_MARKER = "boss2_scylla_cloud_radial";
 
     private static final Map<String, Double> CONFIG_CACHE = new HashMap<>();
     private static final Set<String> REPORTED_REFLECTION_ERRORS = new HashSet<>();
@@ -128,31 +126,6 @@ public final class BossEnhancementMod {
                 MALEDICTUS_ULTIMATE_WAVES.remove(entity.getUUID());
                 MALEDICTUS_FULL_STACK_ULTIMATE.remove(entity.getUUID());
                 MALEDICTUS_ULTIMATE_HEALED.remove(entity.getUUID());
-            }
-        }
-
-        @SubscribeEvent
-        public static void onScyllaThunderCloudSpearJoin(EntityJoinLevelEvent event) {
-            Entity projectile = event.getEntity();
-            if (projectile.level().isClientSide) {
-                return;
-            }
-            String projectileName = projectile.getClass().getSimpleName();
-            if (!projectileName.equals("Water_Spear_Entity")
-                    && !projectileName.equals("Lightning_Spear_Entity")) {
-                return;
-            }
-            Object owner = invoke(projectile, "getOwner");
-            if (!(owner instanceof Entity scylla) || !isEnhanced(scylla, SCYLLA_ID)) {
-                return;
-            }
-            int state = getInt(invoke(scylla, "getAttackState"), -1);
-            int attackTick = getInt(readField(scylla, "attackTicks"), -1);
-            if (state == 9 && attackTick >= 115 && attackTick <= 145
-                    && !projectile.getPersistentData().getBoolean(SCYLLA_CLOUD_RADIAL_MARKER)) {
-                // Replace only the native target-aimed cloud volley; the eight-way custom
-                // lightning volley is marked before insertion and passes through unchanged.
-                event.setCanceled(true);
             }
         }
 
@@ -787,9 +760,6 @@ public final class BossEnhancementMod {
             if (scyllaPhase >= 2 && boss.tickCount % 3 == 0) {
                 drawScyllaWings(level, boss);
             }
-            if (state == 9 && attackTick >= 115 && attackTick <= 145) {
-                spawnScyllaCloudRadialVolley(level, boss);
-            }
 
             // Keep native spear and non-repeating anchor behavior; only the custom
             // three-consecutive-leap sequence has been removed.
@@ -1016,43 +986,6 @@ public final class BossEnhancementMod {
                             ? owner.getUUID() : null));
             for (Entity wave : waves) {
                 wave.discard();
-            }
-        }
-
-        private static void spawnScyllaCloudRadialVolley(ServerLevel level, LivingEntity boss) {
-            double bodyYaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
-            double forwardAngle = bodyYaw + Math.PI / 2.0D;
-            double spawnX = boss.getX() + Math.cos(forwardAngle) * 0.2D;
-            double spawnY = boss.getY() + boss.getBbHeight() * 2.8D;
-            double spawnZ = boss.getZ() + Math.sin(forwardAngle) * 0.2D;
-            double damage = configNumber("Scylla", "SnakeDamage",
-                    boss.getAttributeValue(Attributes.ATTACK_DAMAGE));
-
-            for (int directionIndex = 0; directionIndex < 8; directionIndex++) {
-                double angle = forwardAngle + directionIndex * (Math.PI / 4.0D);
-                Vec3 direction = new Vec3(Math.cos(angle), -0.35D, Math.sin(angle)).normalize();
-                try {
-                    Class<?> spearClass = Class.forName(SCYLLA_LIGHTNING_SPEAR);
-                    Constructor<?> constructor = spearClass.getConstructor(
-                            LivingEntity.class, Vec3.class, Level.class, float.class, double.class);
-                    Entity spear = (Entity) constructor.newInstance(boss, direction, level,
-                            (float) damage, 1.0D);
-                    float yaw = (float) (Math.atan2(direction.z, direction.x) * (180.0D / Math.PI)) + 90.0F;
-                    float pitch = (float) -(Math.atan2(direction.y,
-                            Math.sqrt(direction.x * direction.x + direction.z * direction.z))
-                            * (180.0D / Math.PI));
-                    spear.moveTo(spawnX, spawnY, spawnZ, yaw, pitch);
-                    spear.getPersistentData().putBoolean(SCYLLA_CLOUD_RADIAL_MARKER, true);
-                    invoke(spear, "setAreaDamage", (float) configNumber("Scylla",
-                            "LightningAreaDamage", damage));
-                    invoke(spear, "setHpDamage", (float) configNumber("Scylla",
-                            "StormHpDamage", 0.0D));
-                    invoke(spear, "setAreaRadius", 2.0F);
-                    level.addFreshEntity(spear);
-                } catch (Throwable throwable) {
-                    reportReflectionError("Scylla thunder-cloud radial lightning spear", throwable);
-                    return;
-                }
             }
         }
 
