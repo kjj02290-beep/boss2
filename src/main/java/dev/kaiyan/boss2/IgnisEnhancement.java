@@ -376,7 +376,8 @@ public final class IgnisEnhancement {
     }
 
     private static void drawIgnisWingSkeleton(ServerLevel level, LivingEntity boss, int phase) {
-        // Slightly reduce the wing span and lift the root to shoulder height.
+        // Keep the wings at shoulder height, anchored behind the torso.
+        // The upper row alone is 20% smaller; all wing paths sweep backward by 20 degrees.
         double scale = boss.getBbWidth() / 12.0D * 0.90D;
         double centerY = boss.getY() + boss.getBbHeight() * 0.75D;
         double yaw = Math.toRadians(readBodyYaw(boss));
@@ -384,20 +385,20 @@ public final class IgnisEnhancement {
         double sideZ = Math.sin(yaw);
         double backX = Math.sin(yaw);
         double backZ = -Math.cos(yaw);
-        double[][] upper = {{6,0},{21,6},{27,13},{30,23},{29,28}};
+        double[][] upper = {{6,0},{18,4.8D},{22.8D,10.4D},{25.2D,18.4D},{24.4D,22.4D}};
         double[][] middle = {{6,-1},{17,-1},{30,4}};
         double[][] lower = {{6,-1},{16,-7},{28,-9}};
         DustParticleOptions dust = phaseDust(phase);
 
         for (int side : new int[]{-1, 1}) {
-            drawWingPath(level, boss, upper, side, scale, centerY, sideX, sideZ, backX, backZ, dust, true);
-            drawWingPath(level, boss, middle, side, scale, centerY, sideX, sideZ, backX, backZ, dust, true);
-            drawWingPath(level, boss, lower, side, scale, centerY, sideX, sideZ, backX, backZ, dust, true);
+            drawWingPath(level, boss, upper, side, 6.0D, scale, centerY, sideX, sideZ, backX, backZ, dust, true);
+            drawWingPath(level, boss, middle, side, 6.0D, scale, centerY, sideX, sideZ, backX, backZ, dust, true);
+            drawWingPath(level, boss, lower, side, 6.0D, scale, centerY, sideX, sideZ, backX, backZ, dust, true);
         }
     }
 
     private static void drawWingPath(ServerLevel level, LivingEntity boss, double[][] points,
-                                     int side, double scale, double centerY,
+                                     int side, double rootX, double scale, double centerY,
                                      double sideX, double sideZ, double backX, double backZ,
                                      DustParticleOptions dust, boolean smooth) {
         for (int segment = 0; segment < points.length - 1; segment++) {
@@ -426,8 +427,10 @@ public final class IgnisEnhancement {
                     x = p1[0] + (p2[0] - p1[0]) * t;
                     y = p1[1] + (p2[1] - p1[1]) * t;
                 }
-                double worldX = boss.getX() + sideX * (x * side * scale) + backX * 0.18D;
-                double worldZ = boss.getZ() + sideZ * (x * side * scale) + backZ * 0.18D;
+                double lateral = (x - rootX) * scale;
+                double rearward = 0.45D + Math.abs(lateral) * Math.tan(Math.toRadians(20.0D));
+                double worldX = boss.getX() + sideX * (lateral * side) + backX * rearward;
+                double worldZ = boss.getZ() + sideZ * (lateral * side) + backZ * rearward;
                 double worldY = centerY + y * scale;
                 level.sendParticles(dust, worldX, worldY, worldZ,
                         1, 0.004D, 0.004D, 0.004D, 0.0D);
