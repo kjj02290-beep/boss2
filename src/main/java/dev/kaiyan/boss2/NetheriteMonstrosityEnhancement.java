@@ -340,7 +340,7 @@ public final class NetheriteMonstrosityEnhancement {
     private static void beginGroundJetSequence(ServerLevel level, LivingEntity boss, long gameTime) {
         java.util.concurrent.ThreadLocalRandom random = java.util.concurrent.ThreadLocalRandom.current();
         double centerAngle = random.nextDouble(Math.PI * 2.0D);
-        double centerRadius = random.nextDouble() * 12.0D;
+        double centerRadius = random.nextDouble() * 10.0D;
         double centerX = boss.getX() + Math.cos(centerAngle) * centerRadius;
         double centerZ = boss.getZ() + Math.sin(centerAngle) * centerRadius;
         double axisX = Math.cos(centerAngle);
