@@ -814,7 +814,8 @@ public final class BossEnhancementMod {
         }
 
         private static void drawScyllaWings(ServerLevel level, LivingEntity boss) {
-            // Slightly reduce the wing span and lift the root to shoulder height.
+            // Reduce only the vertical wing span by 30%; anchor behind the torso
+            // and sweep both mirrored wings backward by 20 degrees.
             double scale = boss.getBbWidth() / 8.0D * 0.90D;
             double centerY = boss.getY() + boss.getBbHeight() * 0.75D;
             double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
@@ -827,17 +828,17 @@ public final class BossEnhancementMod {
             double[][] boneThree = {{14,23},{18,11},{21,-2}};
 
             for (int side : new int[]{-1, 1}) {
-                drawScyllaWingBone(level, boss, boneOne, side, scale, centerY,
+                drawScyllaWingBone(level, boss, boneOne, side, 2.0D, scale, centerY,
                         sideX, sideZ, backX, backZ);
-                drawScyllaWingBone(level, boss, boneTwo, side, scale, centerY,
+                drawScyllaWingBone(level, boss, boneTwo, side, 2.0D, scale, centerY,
                         sideX, sideZ, backX, backZ);
-                drawScyllaWingBone(level, boss, boneThree, side, scale, centerY,
+                drawScyllaWingBone(level, boss, boneThree, side, 2.0D, scale, centerY,
                         sideX, sideZ, backX, backZ);
             }
         }
 
         private static void drawScyllaWingBone(ServerLevel level, LivingEntity boss, double[][] points,
-                                               int side, double scale, double centerY,
+                                               int side, double rootX, double scale, double centerY,
                                                double sideX, double sideZ, double backX, double backZ) {
             for (int segment = 0; segment < points.length - 1; segment++) {
                 double[] start = points[segment];
@@ -848,9 +849,11 @@ public final class BossEnhancementMod {
                     double t = step / (double) samples;
                     double x = start[0] + (end[0] - start[0]) * t;
                     double y = start[1] + (end[1] - start[1]) * t;
-                    double worldX = boss.getX() + sideX * (x * side * scale) + backX * 0.25D;
-                    double worldZ = boss.getZ() + sideZ * (x * side * scale) + backZ * 0.25D;
-                    double worldY = centerY + y * scale;
+                    double lateral = (x - rootX) * scale;
+                    double rearward = 0.45D + Math.abs(lateral) * Math.tan(Math.toRadians(20.0D));
+                    double worldX = boss.getX() + sideX * (lateral * side) + backX * rearward;
+                    double worldZ = boss.getZ() + sideZ * (lateral * side) + backZ * rearward;
+                    double worldY = centerY + y * scale * 0.70D;
                     level.sendParticles(SCYLLA_WING_DUST, worldX, worldY, worldZ,
                             1, 0.004D, 0.004D, 0.004D, 0.0D);
                 }
