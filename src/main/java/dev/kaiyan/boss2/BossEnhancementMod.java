@@ -814,16 +814,17 @@ public final class BossEnhancementMod {
         }
 
         private static void drawScyllaWings(ServerLevel level, LivingEntity boss) {
-            double scale = boss.getBbWidth() / 8.0D;
-            double centerY = boss.getY() + boss.getBbHeight() * 0.55D;
+            // Slightly reduce the wing span and lift the root to shoulder height.
+            double scale = boss.getBbWidth() / 8.0D * 0.90D;
+            double centerY = boss.getY() + boss.getBbHeight() * 0.75D;
             double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
             double sideX = Math.cos(yaw);
             double sideZ = Math.sin(yaw);
             double backX = Math.sin(yaw);
             double backZ = -Math.cos(yaw);
-            double[][] boneOne = {{2,-5},{6,3},{14,18}};
-            double[][] boneTwo = {{14,18},{29,-6}};
-            double[][] boneThree = {{14,18},{18,6},{21,-7}};
+            double[][] boneOne = {{2,0},{6,8},{14,23}};
+            double[][] boneTwo = {{14,23},{29,-1}};
+            double[][] boneThree = {{14,23},{18,11},{21,-2}};
 
             for (int side : new int[]{-1, 1}) {
                 drawScyllaWingBone(level, boss, boneOne, side, scale, centerY,
