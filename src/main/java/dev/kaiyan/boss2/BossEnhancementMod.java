@@ -777,7 +777,8 @@ public final class BossEnhancementMod {
             }
 
             int scyllaPhase = getInt(invoke(boss, "isPhase"), 0);
-            if (scyllaPhase >= 1 && boss.tickCount % 3 == 0) {
+            if (scyllaPhase >= 1 && boss.tickCount % 3 == 0
+                    && (boss.tickCount / 3) % 5 != 0) {
                 drawScyllaWings(level, boss);
             }
 
@@ -813,56 +814,44 @@ public final class BossEnhancementMod {
         }
 
         private static void drawScyllaWings(ServerLevel level, LivingEntity boss) {
+            double scale = boss.getBbWidth() / 8.0D;
+            double centerY = boss.getY() + boss.getBbHeight() * 0.55D;
             double yaw = Math.toRadians(getFloat(readField(boss, "yBodyRot"), boss.getYRot()));
             double sideX = Math.cos(yaw);
             double sideZ = Math.sin(yaw);
             double backX = Math.sin(yaw);
             double backZ = -Math.cos(yaw);
-            double baseY = boss.getY() + boss.getBbHeight() * 0.76D;
-            double flap = Math.sin(boss.tickCount * 0.16D) * 0.08D;
+            double[][] boneOne = {{2,-5},{6,3},{14,18}};
+            double[][] boneTwo = {{14,18},{29,-6}};
+            double[][] boneThree = {{14,18},{18,6},{21,-7}};
 
-            for (int wingSide : new int[]{-1, 1}) {
-                double rootX = boss.getX() + sideX * wingSide * 0.46D + backX * 0.35D;
-                double rootZ = boss.getZ() + sideZ * wingSide * 0.46D + backZ * 0.35D;
+            for (int side : new int[]{-1, 1}) {
+                drawScyllaWingBone(level, boss, boneOne, side, scale, centerY,
+                        sideX, sideZ, backX, backZ);
+                drawScyllaWingBone(level, boss, boneTwo, side, scale, centerY,
+                        sideX, sideZ, backX, backZ);
+                drawScyllaWingBone(level, boss, boneThree, side, scale, centerY,
+                        sideX, sideZ, backX, backZ);
+            }
+        }
 
-                // A slim outer contour rises near the shoulder and bends downward at the tip.
-                for (int step = 0; step <= 8; step++) {
-                    double progress = step / 8.0D;
-                    double span = 0.35D + progress * 3.65D;
-                    double sweep = 0.10D + progress * 0.62D;
-                    double x = rootX + sideX * wingSide * span + backX * sweep;
-                    double z = rootZ + sideZ * wingSide * span + backZ * sweep;
-                    double centerY = baseY + 0.35D * Math.sin(progress * Math.PI * 0.9D)
-                            - 1.35D * progress * progress + flap * progress;
-                    double width = 0.18D + 0.82D * Math.sin(progress * Math.PI * 0.82D);
-                    double upperY = centerY + width * 0.42D;
-                    double lowerY = centerY - width * 0.48D;
-
-                    level.sendParticles(SCYLLA_WING_DUST, x, upperY, z,
-                            1, 0.006D, 0.008D, 0.006D, 0.0D);
-                    level.sendParticles(SCYLLA_WING_DUST, x + backX * width * 0.24D,
-                            lowerY, z + backZ * width * 0.24D,
-                            1, 0.006D, 0.008D, 0.006D, 0.0D);
-
-                    // Add the center branch while keeping the existing wing edges in place.
-                    double branchY = baseY - 1.35D * progress + flap * progress;
-                    level.sendParticles(SCYLLA_WING_DUST, x, branchY, z,
-                            1, 0.006D, 0.008D, 0.006D, 0.0D);
-                }
-
-                // A few short feather ribs add shape without filling the whole wing with particles.
-                for (int feather = 0; feather < 3; feather++) {
-                    double progress = 0.25D + feather * 0.22D;
-                    double span = 0.35D + progress * 3.65D;
-                    double sweep = 0.10D + progress * 0.62D;
-                    double x = rootX + sideX * wingSide * span + backX * sweep;
-                    double z = rootZ + sideZ * wingSide * span + backZ * sweep;
-                    double centerY = baseY + 0.35D * Math.sin(progress * Math.PI * 0.9D)
-                            - 1.35D * progress * progress + flap * progress;
-                    double featherX = x + backX * 0.48D - sideX * wingSide * 0.24D;
-                    double featherZ = z + backZ * 0.48D - sideZ * wingSide * 0.24D;
-                    level.sendParticles(SCYLLA_WING_DUST, featherX, centerY - 0.12D,
-                            featherZ, 1, 0.006D, 0.008D, 0.006D, 0.0D);
+        private static void drawScyllaWingBone(ServerLevel level, LivingEntity boss, double[][] points,
+                                               int side, double scale, double centerY,
+                                               double sideX, double sideZ, double backX, double backZ) {
+            for (int segment = 0; segment < points.length - 1; segment++) {
+                double[] start = points[segment];
+                double[] end = points[segment + 1];
+                double distance = Math.hypot(end[0] - start[0], end[1] - start[1]) * scale;
+                int samples = Math.max(2, (int) Math.ceil(distance * 1.6D));
+                for (int step = 0; step <= samples; step++) {
+                    double t = step / (double) samples;
+                    double x = start[0] + (end[0] - start[0]) * t;
+                    double y = start[1] + (end[1] - start[1]) * t;
+                    double worldX = boss.getX() + sideX * (x * side * scale) + backX * 0.25D;
+                    double worldZ = boss.getZ() + sideZ * (x * side * scale) + backZ * 0.25D;
+                    double worldY = centerY + y * scale;
+                    level.sendParticles(SCYLLA_WING_DUST, worldX, worldY, worldZ,
+                            1, 0.004D, 0.004D, 0.004D, 0.0D);
                 }
             }
         }
