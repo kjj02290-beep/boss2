@@ -51,8 +51,10 @@ public final class NetheriteMonstrosityEnhancement {
             "com.github.L_Ender.cataclysm.entity.projectile.Flame_Jet_Entity";
 
     private static final int CRATER_LIFETIME_TICKS = 40 * 20;
-    private static final int GROUND_PILLAR_LIFETIME_TICKS = 40 * 20;
+    private static final int GROUND_PILLAR_LIFETIME_TICKS = 60 * 20;
     private static final long PILLAR_PULSE_INTERVAL_TICKS = 4L;
+    private static final long GROUND_PILLAR_PULSE_INTERVAL_TICKS = 6L;
+    private static final float GROUND_PILLAR_FIXED_DAMAGE = 2.0F;
     private static final ResourceLocation FLAME_JET_PARTICLE_ID = new ResourceLocation("cataclysm", "flame_jet");
     private static final Map<UUID, CraterField> CRATERS = new HashMap<>();
     private static final Map<UUID, Long> TRACKED_FLAME_JETS = new HashMap<>();
@@ -64,6 +66,7 @@ public final class NetheriteMonstrosityEnhancement {
     private static final Map<UUID, ExpandingShockwaveSequence> EXPANDING_SHOCKWAVES = new HashMap<>();
     private static final Map<UUID, Long> NATIVE_CIRCLE_JET_SUPPRESS_UNTIL = new HashMap<>();
     private static final Map<UUID, Long> PENDING_FIRE_TARGETS = new HashMap<>();
+    private static final Map<UUID, Long> FIXED_PILLAR_DAMAGE_TICKS = new HashMap<>();
     private static final Set<String> REPORTED_ERRORS = new HashSet<>();
 
     private NetheriteMonstrosityEnhancement() {
@@ -340,13 +343,12 @@ public final class NetheriteMonstrosityEnhancement {
     private static void beginGroundJetSequence(ServerLevel level, LivingEntity boss, long gameTime) {
         java.util.concurrent.ThreadLocalRandom random = java.util.concurrent.ThreadLocalRandom.current();
         double centerAngle = random.nextDouble(Math.PI * 2.0D);
-        double centerRadius = random.nextDouble() * 10.0D;
+        // Keep the whole five-pillar plus inside the 10-block radius:
+        // the outer arms are one block from the center, so the random center
+        // is selected within radius 9.
+        double centerRadius = Math.sqrt(random.nextDouble()) * 9.0D;
         double centerX = boss.getX() + Math.cos(centerAngle) * centerRadius;
         double centerZ = boss.getZ() + Math.sin(centerAngle) * centerRadius;
-        double axisX = Math.cos(centerAngle);
-        double axisZ = Math.sin(centerAngle);
-        double perpendicularX = -axisZ;
-        double perpendicularZ = axisX;
 
         // Five fixed pillars form a plus: center, north, south, west and east.
         // Keep the plus aligned to the world axes so its shape remains recognizable.
@@ -363,7 +365,7 @@ public final class NetheriteMonstrosityEnhancement {
         }
 
         GROUND_JET_SEQUENCES.put(boss.getUUID(),
-                new GroundJetSequence(positions, readFlameJetDamage(boss),
+                new GroundJetSequence(positions,
                         gameTime + GROUND_PILLAR_LIFETIME_TICKS, gameTime));
     }
 
@@ -380,15 +382,15 @@ public final class NetheriteMonstrosityEnhancement {
             return;
         }
 
+        // Each of the five pillars gets its own circular hitbox check.
+        // A shared set prevents overlapping columns from stacking damage on one pulse.
         Set<UUID> damagedThisPulse = new HashSet<>();
-        float damageScale = (float) (sequence.damage
-                / Math.max(1.0D, boss.getAttributeValue(Attributes.ATTACK_DAMAGE)));
         for (JetPosition position : sequence.positions) {
             spawnFlamePillarParticle(level, position.x, position.y, position.z);
-            damagePoint(level, boss, position.x, position.y, position.z,
-                    1.35D, damageScale, 0, damagedThisPulse);
+            damagePersistentPillar(level, boss, position.x, position.y, position.z,
+                    damagedThisPulse);
         }
-        sequence.nextPulseAt = gameTime + PILLAR_PULSE_INTERVAL_TICKS;
+        sequence.nextPulseAt = gameTime + GROUND_PILLAR_PULSE_INTERVAL_TICKS;
     }
 
     private static void updatePlayerPositionJets(ServerLevel level, LivingEntity boss, long gameTime) {
@@ -604,12 +606,51 @@ public final class NetheriteMonstrosityEnhancement {
                     || damagedTargets.contains(target.getUUID())) {
                 continue;
             }
+            AABB bounds = target.getBoundingBox();
+            double nearestX = Math.max(bounds.minX, Math.min(x, bounds.maxX));
+            double nearestZ = Math.max(bounds.minZ, Math.min(z, bounds.maxZ));
+            double dx = nearestX - x;
+            double dz = nearestZ - z;
+            if (dx * dx + dz * dz > radius * radius) {
+                continue;
+            }
             resetInvulnerableTime(target);
             if (target.hurt(boss.damageSources().mobAttack(boss), damage)) {
                 damagedTargets.add(target.getUUID());
                 if (fireSeconds > 0) {
                     target.setSecondsOnFire(fireSeconds);
                 }
+            }
+        }
+    }
+
+    private static void damagePersistentPillar(ServerLevel level, LivingEntity boss,
+                                                  double x, double y, double z,
+                                                  Set<UUID> damagedThisPulse) {
+        // Each column has a one-block horizontal radius and the same vertical
+        // reach as the visible Cataclysm flame jet.
+        AABB area = new AABB(x - 1.0D, y - 0.15D, z - 1.0D,
+                x + 1.0D, y + 3.55D, z + 1.0D);
+        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area)) {
+            if (target == boss || !target.isAlive() || boss.isAlliedTo(target)
+                    || damagedThisPulse.contains(target.getUUID())) {
+                continue;
+            }
+
+            AABB bounds = target.getBoundingBox();
+            double nearestX = Math.max(bounds.minX, Math.min(x, bounds.maxX));
+            double nearestZ = Math.max(bounds.minZ, Math.min(z, bounds.maxZ));
+            double dx = nearestX - x;
+            double dz = nearestZ - z;
+            if (dx * dx + dz * dz > 1.0D) {
+                continue;
+            }
+
+            damagedThisPulse.add(target.getUUID());
+            resetInvulnerableTime(target);
+            FIXED_PILLAR_DAMAGE_TICKS.put(target.getUUID(), level.getGameTime());
+            if (!target.hurt(boss.damageSources().mobAttack(boss), GROUND_PILLAR_FIXED_DAMAGE)) {
+                FIXED_PILLAR_DAMAGE_TICKS.remove(target.getUUID());
             }
         }
     }
@@ -640,10 +681,12 @@ public final class NetheriteMonstrosityEnhancement {
                 continue;
             }
             double distance = Math.sqrt(target.distanceToSqr(boss));
-            if (distance >= inner && distance <= radius + thickness
-                    && target.hurt(boss.damageSources().mobAttack(boss), damage)
-                    && fireSeconds > 0) {
-                target.setSecondsOnFire(fireSeconds);
+            if (distance >= inner && distance <= radius + thickness) {
+                resetInvulnerableTime(target);
+                if (target.hurt(boss.damageSources().mobAttack(boss), damage)
+                        && fireSeconds > 0) {
+                    target.setSecondsOnFire(fireSeconds);
+                }
             }
         }
     }
@@ -651,6 +694,15 @@ public final class NetheriteMonstrosityEnhancement {
     @SubscribeEvent
     public static void onLivingDamage(LivingDamageEvent event) {
         LivingEntity victim = event.getEntity();
+        Long fixedPillarTick = FIXED_PILLAR_DAMAGE_TICKS.get(victim.getUUID());
+        if (fixedPillarTick != null) {
+            if (fixedPillarTick.longValue() == victim.level().getGameTime()) {
+                // LivingDamageEvent is post-mitigation; force exactly one heart.
+                event.setAmount(GROUND_PILLAR_FIXED_DAMAGE);
+            }
+            FIXED_PILLAR_DAMAGE_TICKS.remove(victim.getUUID());
+        }
+
         if (event.getSource().is(DamageTypeTags.IS_FIRE)) {
             AABB nearby = victim.getBoundingBox().inflate(30.0D);
             boolean nearEnhancedBoss = victim.level().getEntitiesOfClass(
@@ -715,6 +767,7 @@ public final class NetheriteMonstrosityEnhancement {
             EXPANDING_SHOCKWAVES.remove(id);
             NEXT_PLAYER_JET_AT.remove(id);
             NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.remove(id);
+            FIXED_PILLAR_DAMAGE_TICKS.remove(id);
         }
     }
 
@@ -872,14 +925,11 @@ public final class NetheriteMonstrosityEnhancement {
 
     private static final class GroundJetSequence {
         private final List<JetPosition> positions;
-        private final double damage;
         private final long expiresAt;
         private long nextPulseAt;
 
-        private GroundJetSequence(List<JetPosition> positions, double damage,
-                                  long expiresAt, long gameTime) {
+        private GroundJetSequence(List<JetPosition> positions, long expiresAt, long gameTime) {
             this.positions = positions;
-            this.damage = damage;
             this.expiresAt = expiresAt;
             this.nextPulseAt = gameTime;
         }

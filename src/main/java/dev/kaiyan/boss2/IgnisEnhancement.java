@@ -170,6 +170,7 @@ public final class IgnisEnhancement {
         spawnFlameZone(level, boss, boss.getX(), boss.getZ(), damage);
         invokeFlameStrike(boss, boss.getX(), boss.getZ(), minY, maxY, 0.0F,
                 30, 0, 0, 5.0F, soul);
+        tuneFlameStrikeDamage(level, boss, boss.getX(), boss.getZ(), minY, maxY, damage);
 
         for (double[] direction : directions) {
             for (int distance : distances) {
@@ -178,6 +179,7 @@ public final class IgnisEnhancement {
                 spawnFlameZone(level, boss, x, z, damage);
                 invokeFlameStrike(boss, x, z, minY, maxY, 0.0F,
                         30, 0, 0, 5.0F, soul);
+                tuneFlameStrikeDamage(level, boss, x, z, minY, maxY, damage);
             }
         }
     }
@@ -232,6 +234,7 @@ public final class IgnisEnhancement {
                             || dx * dx + dz * dz > 4.0D) {
                         continue;
                     }
+                    setIntField(target, "invulnerableTime", 0);
                     target.hurt(boss.damageSources().mobAttack(boss), zone.damage);
                 }
             }

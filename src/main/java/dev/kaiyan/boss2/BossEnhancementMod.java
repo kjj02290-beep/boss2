@@ -67,9 +67,6 @@ public final class BossEnhancementMod {
             new DustParticleOptions(new Vector3f(0.78F, 1.0F, 0.96F), 1.45F);
     private static final DustParticleOptions SCYLLA_WING_DUST =
             new DustParticleOptions(new Vector3f(0.23F, 0.83F, 0.91F), 1.35F);
-    private static final ResourceLocation MALEDICTUS_ABYSSAL_CURSE_ID =
-            new ResourceLocation("cataclysm", "abyssal_curse");
-
     private static final Map<String, Double> CONFIG_CACHE = new HashMap<>();
     private static final Set<String> REPORTED_REFLECTION_ERRORS = new HashSet<>();
 
@@ -195,9 +192,6 @@ public final class BossEnhancementMod {
                 event.setAmount(1.0F);
             }
 
-            if (getInt(invoke(boss, "getRageMeter"), 0) >= 5) {
-                applyAbyssalCurse(event.getEntity());
-            }
         }
 
         private static boolean isMaledictusPhantomArrow(Entity direct) {
@@ -228,23 +222,6 @@ public final class BossEnhancementMod {
             return key != null && key.getNamespace().equals("cataclysm")
                     && (key.getPath().equals("phantom_halberd")
                     || key.getPath().equals("phantom_axe"));
-        }
-
-        private static void applyAbyssalCurse(LivingEntity target) {
-            MobEffect effect = BuiltInRegistries.MOB_EFFECT
-                    .getOptional(MALEDICTUS_ABYSSAL_CURSE_ID).orElse(null);
-            if (effect == null) {
-                if (REPORTED_REFLECTION_ERRORS.add("maledictus-abyssal-curse-missing")) {
-                    LOGGER.error("[Cataclysm Boss Enhancement] Effect cataclysm:abyssal_curse was not registered.");
-                }
-                return;
-            }
-
-            MobEffectInstance current = target.getEffect(effect);
-            // The requested first application is level 1; each later full-rage hit
-            // increases the level by one, capped at level 5, and refreshes 5 seconds.
-            int amplifier = current == null ? 1 : Math.min(5, current.getAmplifier() + 1);
-            target.addEffect(new MobEffectInstance(effect, 5 * 20, amplifier, false, true, true));
         }
 
         private static void applyBlazingBrand(LivingEntity target) {
