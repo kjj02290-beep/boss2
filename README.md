@@ -19,3 +19,9 @@ Implemented enhancements:
 - Ignis: each supported melee hit frame launches a visible server-side slash wave that travels 15 blocks forward; phase 3 draws a sparse pair of blue wings made from server-side particles.
 
 Original Cataclysm animations, primary attacks, and original projectile behavior are otherwise retained. No blocks are destroyed by these additions.
+
+
+Latest wing and flame adjustments:
+- Ignis: preserve the original phase-three wing outline and add two shorter, lower-angle copies beneath it; brighten the blue wing and slash particles.
+- Scylla: preserve the current wing outline and add a straight center rib to form a connected triangular three-branch silhouette. Thundercloud adds one 64-lightning-spear burst (8 directions × 8 close-spread spears), slightly downward, while suppressing the native repeated spear stream during that attack.
+- Netherite Monstrosity: the slam shockwave expands through five rings at 5, 10, 15, 20 and 25 blocks in radius; flame-pillar particles and charge jets are lifted to ground level, the five-pillar plus patterns touch directly, and each charge position creates a five-pillar plus. Fire-type damage within 30 blocks of an enhanced Netherite Monstrosity is normalized to exactly 1 health point.

@@ -7,6 +7,7 @@ import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -60,6 +61,7 @@ public final class NetheriteMonstrosityEnhancement {
     private static final Map<UUID, EightDirectionSequence> EIGHT_DIRECTION_SEQUENCES = new HashMap<>();
     private static final Map<UUID, Long> NEXT_PLAYER_JET_AT = new HashMap<>();
     private static final Map<UUID, RadialFireWave> RADIAL_FIRE_WAVES = new HashMap<>();
+    private static final Map<UUID, ExpandingShockwaveSequence> EXPANDING_SHOCKWAVES = new HashMap<>();
     private static final Map<UUID, Long> NATIVE_CIRCLE_JET_SUPPRESS_UNTIL = new HashMap<>();
     private static final Map<UUID, Long> PENDING_FIRE_TARGETS = new HashMap<>();
     private static final Set<String> REPORTED_ERRORS = new HashSet<>();
@@ -86,10 +88,7 @@ public final class NetheriteMonstrosityEnhancement {
         if (state == 3 && attackTick == 19) {
             spawnForwardFissures(level, boss, 6.0D, 0.18F);
             beginGroundJetSequence(level, boss, gameTime);
-        }
-        if (state == 3 && (attackTick == 19 || attackTick == 27 || attackTick == 35)) {
-            int pulse = attackTick == 19 ? 1 : attackTick == 27 ? 2 : 3;
-            spawnShockwave(level, boss, 2.5D + pulse * 1.6D, 0.22F, 15);
+            beginExpandingShockwave(boss, gameTime);
         }
 
         // State 9's native CircleFlameJet creates the old circular/spiral eruption.
@@ -112,6 +111,7 @@ public final class NetheriteMonstrosityEnhancement {
         }
         processChargeJetSequence(level, boss, gameTime, state, attackTick);
         processGroundJetSequence(level, boss, gameTime);
+        processExpandingShockwave(level, boss, gameTime);
         processEightDirectionFlames(level, boss, gameTime);
         updatePlayerPositionJets(level, boss, gameTime);
         processRadialFireWave(level, boss, gameTime);
@@ -158,13 +158,34 @@ public final class NetheriteMonstrosityEnhancement {
         damageRing(level, boss, radius, 1.15D, damageScale, fireSeconds);
     }
 
+    private static void beginExpandingShockwave(LivingEntity boss, long gameTime) {
+        EXPANDING_SHOCKWAVES.put(boss.getUUID(), new ExpandingShockwaveSequence(gameTime));
+    }
+
+    private static void processExpandingShockwave(ServerLevel level, LivingEntity boss, long gameTime) {
+        ExpandingShockwaveSequence sequence = EXPANDING_SHOCKWAVES.get(boss.getUUID());
+        if (sequence == null || gameTime < sequence.nextPulseAt) {
+            return;
+        }
+
+        // Five evenly spaced stages expand from 5 to 25 blocks in radius (50-block diameter).
+        double radius = (sequence.stage + 1) * 5.0D;
+        spawnShockwave(level, boss, radius, 0.22F, 15);
+        sequence.stage++;
+        if (sequence.stage >= 5) {
+            EXPANDING_SHOCKWAVES.remove(boss.getUUID());
+        } else {
+            sequence.nextPulseAt = gameTime + 8L;
+        }
+    }
+
     private static void createPersistentCrater(ServerLevel level, LivingEntity boss) {
         List<CraterPoint> points = new ArrayList<>(5);
 
         // Five persistent pillars form a compact plus: one center and four cardinal arms.
         double[][] offsets = {
-                {0.0D, 0.0D}, {0.0D, -3.0D}, {0.0D, 3.0D},
-                {-3.0D, 0.0D}, {3.0D, 0.0D}
+                {0.0D, 0.0D}, {0.0D, -1.0D}, {0.0D, 1.0D},
+                {-1.0D, 0.0D}, {1.0D, 0.0D}
         };
         for (double[] offset : offsets) {
             double x = boss.getX() + offset[0];
@@ -289,12 +310,20 @@ public final class NetheriteMonstrosityEnhancement {
             }
 
             int distance = wave.nextDistance;
+            double[][] plusOffsets = {
+                    {0.0D, 0.0D}, {0.0D, -1.0D}, {0.0D, 1.0D},
+                    {-1.0D, 0.0D}, {1.0D, 0.0D}
+            };
             for (int side : new int[]{-1, 1}) {
-                double x = wave.originX + wave.sideX * distance * side;
-                double z = wave.originZ + wave.sideZ * distance * side;
-                double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
-                spawnFlameJet(level, boss, x, groundY, z,
-                        wave.forwardYaw, wave.damage, gameTime);
+                double centerX = wave.originX + wave.sideX * distance * side;
+                double centerZ = wave.originZ + wave.sideZ * distance * side;
+                for (double[] offset : plusOffsets) {
+                    double x = centerX + offset[0];
+                    double z = centerZ + offset[1];
+                    double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
+                    spawnFlameJet(level, boss, x, groundY, z,
+                            wave.forwardYaw, wave.damage, gameTime);
+                }
             }
 
             wave.nextDistance++;
@@ -324,8 +353,8 @@ public final class NetheriteMonstrosityEnhancement {
         // Five fixed pillars form a plus: center, north, south, west and east.
         // Keep the plus aligned to the world axes so its shape remains recognizable.
         double[][] offsets = {
-                {0.0D, 0.0D}, {0.0D, -3.0D}, {0.0D, 3.0D},
-                {-3.0D, 0.0D}, {3.0D, 0.0D}
+                {0.0D, 0.0D}, {0.0D, -1.0D}, {0.0D, 1.0D},
+                {-1.0D, 0.0D}, {1.0D, 0.0D}
         };
         List<JetPosition> positions = new ArrayList<>(5);
         for (double[] offset : offsets) {
@@ -500,7 +529,8 @@ public final class NetheriteMonstrosityEnhancement {
         try {
             var particle = BuiltInRegistries.PARTICLE_TYPE.get(FLAME_JET_PARTICLE_ID);
             if (particle instanceof SimpleParticleType simple) {
-                level.sendParticles(simple, x, y + 0.05D, z, 1,
+                // Raise the visual origin one block so the pillar emerges from the floor.
+                level.sendParticles(simple, x, y + 1.05D, z, 1,
                         0.0D, 0.0D, 0.0D, 0.0D);
             } else {
                 reportOnce("flame-jet-particle-type",
@@ -532,8 +562,9 @@ public final class NetheriteMonstrosityEnhancement {
                     Level.class, double.class, double.class, double.class,
                     float.class, int.class, float.class, LivingEntity.class);
 
+            // Cataclysm's Flame_Jet origin sits one block below the visible ground pillar.
             Object instance = constructor.newInstance(
-                    level, x, y, z, rotation, 0, (float) damage, boss);
+                    level, x, y + 1.0D, z, rotation, 0, (float) damage, boss);
 
             if (instance instanceof Entity jet && level.addFreshEntity(jet)) {
                 // Tracked custom jets get the ten-second ignition treatment on hit.
@@ -621,6 +652,19 @@ public final class NetheriteMonstrosityEnhancement {
 
     @SubscribeEvent
     public static void onLivingDamage(LivingDamageEvent event) {
+        LivingEntity victim = event.getEntity();
+        if (event.getSource().is(DamageTypeTags.IS_FIRE)) {
+            AABB nearby = victim.getBoundingBox().inflate(30.0D);
+            boolean nearEnhancedBoss = victim.level().getEntitiesOfClass(
+                    LivingEntity.class, nearby,
+                    boss -> isEnhancedBoss(boss) && boss.distanceToSqr(victim) <= 30.0D * 30.0D
+            ).size() > 0;
+            if (nearEnhancedBoss) {
+                // LivingDamageEvent is post-mitigation: force the final fire damage to one health point.
+                event.setAmount(1.0F);
+            }
+        }
+
         Entity direct = event.getSource().getDirectEntity();
         if (!isFlameJet(direct) || !TRACKED_FLAME_JETS.containsKey(direct.getUUID())) {
             return;
@@ -670,6 +714,7 @@ public final class NetheriteMonstrosityEnhancement {
             CHARGE_JET_SEQUENCES.remove(id);
             GROUND_JET_SEQUENCES.remove(id);
             EIGHT_DIRECTION_SEQUENCES.remove(id);
+            EXPANDING_SHOCKWAVES.remove(id);
             NEXT_PLAYER_JET_AT.remove(id);
             NATIVE_CIRCLE_JET_SUPPRESS_UNTIL.remove(id);
         }
@@ -800,6 +845,15 @@ public final class NetheriteMonstrosityEnhancement {
             this.originX = originX;
             this.originZ = originZ;
             this.nextSpawnAt = gameTime;
+        }
+    }
+
+    private static final class ExpandingShockwaveSequence {
+        private int stage;
+        private long nextPulseAt;
+
+        private ExpandingShockwaveSequence(long gameTime) {
+            this.nextPulseAt = gameTime;
         }
     }
 

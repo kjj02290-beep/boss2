@@ -58,6 +58,7 @@ public final class BossEnhancementMod {
             "com.github.L_Ender.cataclysm.entity.projectile.Water_Spear_Entity";
     private static final String SCYLLA_LIGHTNING_SPEAR =
             "com.github.L_Ender.cataclysm.entity.projectile.Lightning_Spear_Entity";
+    private static final String SCYLLA_CUSTOM_SPEAR_TAG = "Boss2CustomScyllaSpear";
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final DustParticleOptions RAGE_DUST =
             new DustParticleOptions(new Vector3f(0.98F, 0.055F, 0.025F), 1.85F);
@@ -86,6 +87,7 @@ public final class BossEnhancementMod {
     private static final int SCYLLA_WETNESS_AMPLIFIER = 2; // Effect level III.
     private static final Map<UUID, Set<UUID>> SCYLLA_WET_PLAYERS = new HashMap<>();
     private static final Set<UUID> SCYLLA_WET_TRIGGERED = new HashSet<>();
+    private static final Set<UUID> SCYLLA_THUNDERCLOUD_VOLLEY_TRIGGERED = new HashSet<>();
     private static final Set<UUID> PENDING_SCYLLA_WET_CLEANUP = new HashSet<>();
     private static final Map<UUID, GrabAxeSequence> GRAB_AXE_SEQUENCES = new HashMap<>();
     private static final Map<UUID, Long> GRAB_IMPACT_FIXED_DAMAGE_TICKS = new HashMap<>();
@@ -121,6 +123,7 @@ public final class BossEnhancementMod {
             Entity entity = event.getEntity();
             if (isEnhanced(entity, SCYLLA_ID)) {
                 clearScyllaWetness(entity);
+                SCYLLA_THUNDERCLOUD_VOLLEY_TRIGGERED.remove(entity.getUUID());
             }
             if (isEnhanced(entity, MALEDICTUS_ID)) {
                 MALEDICTUS_ULTIMATE_WAVES.remove(entity.getUUID());
@@ -269,6 +272,11 @@ public final class BossEnhancementMod {
 
         @SubscribeEvent
         public static void onLivingHurt(LivingHurtEvent event) {
+            if (isNativeThundercloudSpearDamage(event.getSource().getDirectEntity())) {
+                event.setCanceled(true);
+                return;
+            }
+
             Entity attacker = event.getSource().getEntity();
             Entity direct = event.getSource().getDirectEntity();
 
@@ -738,6 +746,17 @@ public final class BossEnhancementMod {
             int attackTick = getInt(readField(boss, "attackTicks"), 0);
             long gameTime = level.getGameTime();
 
+            if (state != 9 || attackTick < 110) {
+                SCYLLA_THUNDERCLOUD_VOLLEY_TRIGGERED.remove(boss.getUUID());
+            }
+            if (state == 9 && attackTick == 115
+                    && SCYLLA_THUNDERCLOUD_VOLLEY_TRIGGERED.add(boss.getUUID())) {
+                spawnThundercloudLightningVolley(level, boss);
+            }
+            if (state == 9 && attackTick >= 115 && attackTick <= 160) {
+                discardNativeThundercloudSpears(level, boss);
+            }
+
             // The custom three-leap replay has been removed. Scylla keeps only
             // Cataclysm's original single anchor jump cycle.
             // Disable Scylla's wave attack entirely. Its native AI goal checks this
@@ -822,6 +841,11 @@ public final class BossEnhancementMod {
                             1, 0.006D, 0.008D, 0.006D, 0.0D);
                     level.sendParticles(SCYLLA_WING_DUST, x + backX * width * 0.24D,
                             lowerY, z + backZ * width * 0.24D,
+                            1, 0.006D, 0.008D, 0.006D, 0.0D);
+
+                    // Add the center branch while keeping the existing wing edges in place.
+                    double branchY = baseY - 1.35D * progress + flap * progress;
+                    level.sendParticles(SCYLLA_WING_DUST, x, branchY, z,
                             1, 0.006D, 0.008D, 0.006D, 0.0D);
                 }
 
@@ -1008,6 +1032,61 @@ public final class BossEnhancementMod {
             }
         }
 
+        private static void spawnThundercloudLightningVolley(ServerLevel level, LivingEntity boss) {
+            // One 64-spear burst: eight compass directions, eight close-spread spears per direction.
+            double spawnRadius = boss.getBbWidth() * 0.5D + 0.65D;
+            double spawnY = boss.getY() + Math.max(boss.getBbHeight() * 0.80D, 1.25D);
+            double pitch = Math.toRadians(-12.0D);
+
+            for (int directionIndex = 0; directionIndex < 8; directionIndex++) {
+                double baseYaw = directionIndex * (Math.PI / 4.0D);
+                for (int spearIndex = 0; spearIndex < 8; spearIndex++) {
+                    double spread = Math.toRadians(-4.5D
+                            + (9.0D * spearIndex / 7.0D));
+                    double yaw = baseYaw + spread;
+                    double horizontal = Math.cos(pitch);
+                    Vec3 direction = new Vec3(
+                            Math.cos(yaw) * horizontal,
+                            Math.sin(pitch),
+                            Math.sin(yaw) * horizontal
+                    ).normalize();
+                    double x = boss.getX() + direction.x * spawnRadius;
+                    double z = boss.getZ() + direction.z * spawnRadius;
+                    spawnScyllaSpear(level, boss, true, direction, x, spawnY, z);
+                }
+            }
+        }
+
+        private static void discardNativeThundercloudSpears(ServerLevel level, LivingEntity boss) {
+            AABB area = boss.getBoundingBox().inflate(80.0D, 40.0D, 80.0D);
+            List<Entity> nativeSpears = level.getEntitiesOfClass(Entity.class, area, entity ->
+                    (entity.getClass().getName().equals(SCYLLA_WATER_SPEAR)
+                            || entity.getClass().getName().equals(SCYLLA_LIGHTNING_SPEAR))
+                            && !entity.getPersistentData().getBoolean(SCYLLA_CUSTOM_SPEAR_TAG)
+                            && invoke(entity, "getOwner") == boss
+            );
+            for (Entity spear : nativeSpears) {
+                spear.discard();
+            }
+        }
+
+        private static boolean isNativeThundercloudSpearDamage(Entity direct) {
+            if (direct == null
+                    || (!direct.getClass().getName().equals(SCYLLA_WATER_SPEAR)
+                    && !direct.getClass().getName().equals(SCYLLA_LIGHTNING_SPEAR))
+                    || direct.getPersistentData().getBoolean(SCYLLA_CUSTOM_SPEAR_TAG)) {
+                return false;
+            }
+
+            Object owner = invoke(direct, "getOwner");
+            if (!(owner instanceof LivingEntity boss) || !isEnhanced(boss, SCYLLA_ID)) {
+                return false;
+            }
+            int state = getInt(invoke(boss, "getAttackState"), 0);
+            int attackTick = getInt(readField(boss, "attackTicks"), 0);
+            return state == 9 && attackTick >= 115 && attackTick <= 160;
+        }
+
         private static void spawnRadialWaterSpears(ServerLevel level, LivingEntity boss, int count) {
             // Keep the circular volley above the ground and outside Scylla's hitbox.
             double spawnRadius = boss.getBbWidth() * 0.5D + 0.65D;
@@ -1040,6 +1119,7 @@ public final class BossEnhancementMod {
                 // moveTo synchronizes position, hitbox and rotation before the entity
                 // is inserted into the world (setPosRaw through reflection did not).
                 spear.moveTo(x, y, z, yaw, pitch);
+                spear.getPersistentData().putBoolean(SCYLLA_CUSTOM_SPEAR_TAG, true);
 
                 if (lightning) {
                     invoke(spear, "setAreaDamage", (float) configNumber("Scylla",
