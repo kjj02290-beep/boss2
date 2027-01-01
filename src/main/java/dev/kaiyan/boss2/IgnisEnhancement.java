@@ -14,6 +14,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Vector3f;
@@ -42,10 +43,10 @@ public final class IgnisEnhancement {
     private static final UUID PHASE_THREE_SPEED_ID = UUID.fromString("e71d9b8e-1c9d-4a54-9a27-3d34a2c6e901");
     private static final DustParticleOptions SLASH_DUST =
             new DustParticleOptions(new Vector3f(1.0F, 0.08F, 0.025F), 1.8F);
-    private static final DustParticleOptions BLUE_SLASH_DUST =
-            new DustParticleOptions(new Vector3f(0.38F, 0.78F, 1.0F), 2.0F);
-    private static final DustParticleOptions WING_DUST =
-            new DustParticleOptions(new Vector3f(0.38F, 0.78F, 1.0F), 2.0F);
+    private static final DustParticleOptions PHASE_TWO_DUST =
+            new DustParticleOptions(new Vector3f(0.34F, 0.78F, 1.0F), 2.0F);
+    private static final DustParticleOptions PHASE_THREE_DUST =
+            new DustParticleOptions(new Vector3f(0.62F, 0.91F, 1.0F), 2.15F);
 
     private static final Map<String, int[]> HIT_FRAMES = Map.ofEntries(
             Map.entry("SWING_ATTACK", new int[]{24}),
@@ -85,6 +86,7 @@ public final class IgnisEnhancement {
 
     private static final Map<UUID, String> LAST_HIT_FRAME = new HashMap<>();
     private static final Map<UUID, List<SlashWave>> ACTIVE_WAVES = new HashMap<>();
+    private static final Set<UUID> AIR_SMASH_WAS_AIRBORNE = new HashSet<>();
     private static final Set<String> REPORTED_ERRORS = new HashSet<>();
 
     private IgnisEnhancement() {
@@ -115,10 +117,21 @@ public final class IgnisEnhancement {
             clearNearbyFireBlocks(level, boss, phase > 0);
         }
 
-        if (phase >= 2 && boss.tickCount % 3 == 0) {
-            drawPhaseThreeWings(level, boss);
-            drawAdditionalWingLayer(level, boss, 1);
-            drawAdditionalWingLayer(level, boss, 2);
+        // Draw the Ignis wing-bone silhouette in every phase; the color follows
+        // the boss's actual phase (red in phase 1, cyan in phases 2 and 3).
+        if (boss.tickCount % 3 == 0 && (boss.tickCount / 3) % 5 != 0) {
+            drawIgnisWingSkeleton(level, boss, phase);
+        }
+
+        // The aerial reinforced smash's custom circles are created only after the
+        // boss has actually left the ground and then landed again.
+        boolean airSmash = animation.startsWith("REINFORCED_SMASH_IN_AIR");
+        if (!airSmash) {
+            AIR_SMASH_WAS_AIRBORNE.remove(boss.getUUID());
+        } else if (!boss.onGround()) {
+            AIR_SMASH_WAS_AIRBORNE.add(boss.getUUID());
+        } else if (AIR_SMASH_WAS_AIRBORNE.remove(boss.getUUID())) {
+            createFourDirectionalFlameStrikes(level, boss, phase > 0);
         }
 
         int[] hitFrames = HIT_FRAMES.get(animation);
@@ -130,9 +143,6 @@ public final class IgnisEnhancement {
                     String key = animation + ":" + frame + ":" + (boss.tickCount - animationTick);
                     if (!key.equals(LAST_HIT_FRAME.get(boss.getUUID()))) {
                         LAST_HIT_FRAME.put(boss.getUUID(), key);
-                        if (animation.startsWith("REINFORCED_SMASH_IN_AIR") && frame == 53) {
-                            createFourDirectionalFlameStrikes(level, boss, phase > 0);
-                        }
                         if (!animation.toUpperCase(java.util.Locale.ROOT).contains("SHIELD")) {
                             createSlashWave(level, boss, phase);
                         }
@@ -146,18 +156,20 @@ public final class IgnisEnhancement {
     }
 
     private static void createFourDirectionalFlameStrikes(ServerLevel level, LivingEntity boss, boolean soul) {
-        // Reuse Ignis's native Flame_Strike_Entity: four straight rows, ten circles per row.
+        // Spawn a restrained landing pattern: two circles per cardinal direction,
+        // with four clear blocks between consecutive circles.
         double[][] directions = {{1.0D, 0.0D}, {-1.0D, 0.0D}, {0.0D, 1.0D}, {0.0D, -1.0D}};
+        int[] distances = {4, 8};
         double minY = boss.getY() - 8.0D;
         double maxY = boss.getY() + 8.0D;
         float damage = (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * 2.0D);
 
         for (double[] direction : directions) {
-            for (int distance = 1; distance <= 10; distance++) {
+            for (int distance : distances) {
                 double x = boss.getX() + direction[0] * distance;
                 double z = boss.getZ() + direction[1] * distance;
                 if (invokeFlameStrike(boss, x, z, minY, maxY, 0.0F,
-                        30, 68, 0, 5.0F, soul)) {
+                        30, 0, 0, 5.0F, soul)) {
                     tuneFlameStrikeDamage(level, boss, x, z, minY, maxY, damage);
                 }
             }
@@ -287,7 +299,7 @@ public final class IgnisEnhancement {
                 boss.getZ()).add(direction.scale(1.4D));
 
         boolean soulFlame = phase > 0; // Cataclysm phase 0 is phase one; phases 1-2 are phases two and three.
-        DustParticleOptions color = soulFlame ? BLUE_SLASH_DUST : SLASH_DUST;
+        DustParticleOptions color = phaseDust(phase);
         float damage = Math.max(1.0F,
                 (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * 0.55D));
         ACTIVE_WAVES.computeIfAbsent(boss.getUUID(), ignored -> new ArrayList<>())
@@ -306,6 +318,8 @@ public final class IgnisEnhancement {
             wave.distance += 0.55D;
             Vec3 side = new Vec3(-wave.direction.z, 0.0D, wave.direction.x);
             double radius = 3.0D;
+            // Keep hit detection every tick, but emit visuals on four out of every five ticks.
+            boolean emitParticles = boss.tickCount % 5 != 0;
             // A horizontal half-circle opens left-to-right and advances forward as one wave.
             for (int segment = 0; segment <= 18; segment++) {
                 double angle = Math.PI * segment / 18.0D;
@@ -315,11 +329,13 @@ public final class IgnisEnhancement {
                         .add(wave.direction.scale(wave.distance + forwardBulge))
                         .add(side.scale(lateral));
 
-                level.sendParticles(wave.color, point.x, point.y, point.z,
-                        2, 0.035D, 0.035D, 0.035D, 0.0D);
-                level.sendParticles(wave.soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
-                        point.x, point.y, point.z, 1,
-                        0.025D, 0.035D, 0.025D, 0.002D);
+                if (emitParticles) {
+                    level.sendParticles(wave.color, point.x, point.y, point.z,
+                            2, 0.035D, 0.035D, 0.035D, 0.0D);
+                    level.sendParticles(wave.soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
+                            point.x, point.y, point.z, 1,
+                            0.025D, 0.035D, 0.025D, 0.002D);
+                }
 
                 AABB hitBox = new AABB(point.x - 0.65D, point.y - 0.8D, point.z - 0.65D,
                         point.x + 0.65D, point.y + 0.8D, point.z + 0.65D);
@@ -328,7 +344,7 @@ public final class IgnisEnhancement {
                             || !wave.hitTargets.add(target.getUUID())) {
                         continue;
                     }
-                    if (target.hurt(boss.damageSources().mobAttack(boss), wave.damage)) {
+                    if (target.hurt(boss.damageSources().mobAttack(boss), wave.damage) && emitParticles) {
                         level.sendParticles(wave.soulFlame ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.FLAME,
                                 target.getX(), target.getY() + target.getBbHeight() * 0.5D, target.getZ(),
                                 8, 0.18D, 0.20D, 0.18D, 0.025D);
@@ -346,120 +362,86 @@ public final class IgnisEnhancement {
         }
     }
 
-    private static void drawPhaseThreeWings(ServerLevel level, LivingEntity boss) {
+    private static DustParticleOptions phaseDust(int phase) {
+        if (phase >= 2) {
+            return PHASE_THREE_DUST;
+        }
+        return phase == 1 ? PHASE_TWO_DUST : SLASH_DUST;
+    }
+
+    private static void drawIgnisWingSkeleton(ServerLevel level, LivingEntity boss, int phase) {
+        double scale = boss.getBbWidth() / 12.0D;
+        double centerY = boss.getY() + boss.getBbHeight() * 0.55D;
         double yaw = Math.toRadians(readBodyYaw(boss));
         double sideX = Math.cos(yaw);
         double sideZ = Math.sin(yaw);
         double backX = Math.sin(yaw);
         double backZ = -Math.cos(yaw);
-        double baseY = boss.getY() + boss.getBbHeight() * 0.68D;
-        double flap = Math.sin(boss.tickCount * 0.14D) * 0.07D;
+        double[][] upper = {{6,-5},{21,1},{27,8},{30,18},{29,23}};
+        double[][] middle = {{6,-6},{17,-6},{30,-1}};
+        double[][] lower = {{6,-6},{16,-12},{28,-14}};
+        DustParticleOptions dust = phaseDust(phase);
 
-        for (int wingSide : new int[]{-1, 1}) {
-            double rootX = boss.getX() + sideX * wingSide * 0.42D + backX * 0.20D;
-            double rootZ = boss.getZ() + sideZ * wingSide * 0.42D + backZ * 0.20D;
+        for (int side : new int[]{-1, 1}) {
+            drawWingPath(level, boss, upper, side, scale, centerY, sideX, sideZ, backX, backZ, dust, true);
+            drawWingPath(level, boss, middle, side, scale, centerY, sideX, sideZ, backX, backZ, dust, true);
+            drawWingPath(level, boss, lower, side, scale, centerY, sideX, sideZ, backX, backZ, dust, true);
+        }
+    }
 
-            // Sparse upper/lower contours keep the blue wing silhouette readable
-            // without flooding the area with particles.
-            for (int step = 0; step <= 8; step++) {
-                double progress = step / 8.0D;
-                double span = 0.55D + progress * 4.65D;
-                double sweep = 0.12D + progress * 0.80D;
-                double angle = flap * wingSide * progress * 0.04D;
-                double outwardX = sideX * wingSide * Math.cos(angle) + backX * Math.sin(angle);
-                double outwardZ = sideZ * wingSide * Math.cos(angle) + backZ * Math.sin(angle);
-                double depthX = backX * Math.cos(angle) - sideX * wingSide * Math.sin(angle);
-                double depthZ = backZ * Math.cos(angle) - sideZ * wingSide * Math.sin(angle);
-                double centerX = rootX + outwardX * span + depthX * sweep;
-                double centerZ = rootZ + outwardZ * span + depthZ * sweep;
-                double centerY = baseY + 0.10D + 2.55D * Math.pow(progress, 2.1D)
-                        + flap * progress;
-                double featherWidth = 0.22D + Math.sin(progress * Math.PI) * 0.95D;
-
-                level.sendParticles(WING_DUST,
-                        centerX + depthX * featherWidth * 0.34D,
-                        centerY + featherWidth * 0.22D,
-                        centerZ + depthZ * featherWidth * 0.34D,
-                        1, 0.006D, 0.008D, 0.006D, 0.0D);
-                level.sendParticles(WING_DUST,
-                        centerX - depthX * featherWidth * 0.34D,
-                        centerY - featherWidth * 0.22D,
-                        centerZ - depthZ * featherWidth * 0.34D,
-                        1, 0.006D, 0.008D, 0.006D, 0.0D);
-            }
-
-            // Three short feather marks provide a little interior detail, with open space between them.
-            for (int feather = 0; feather < 3; feather++) {
-                double progress = 0.22D + feather * 0.23D;
-                double span = 0.55D + progress * 4.65D;
-                double sweep = 0.12D + progress * 0.80D;
-                double x = rootX + sideX * wingSide * span + backX * sweep;
-                double z = rootZ + sideZ * wingSide * span + backZ * sweep;
-                double y = baseY + 0.10D + 2.55D * Math.pow(progress, 2.1D) + flap * progress;
-                double featherX = x + backX * 0.52D - sideX * wingSide * 0.28D;
-                double featherZ = z + backZ * 0.52D - sideZ * wingSide * 0.28D;
-                level.sendParticles(WING_DUST, featherX, y - 0.12D, featherZ,
-                        1, 0.006D, 0.008D, 0.006D, 0.0D);
+    private static void drawWingPath(ServerLevel level, LivingEntity boss, double[][] points,
+                                     int side, double scale, double centerY,
+                                     double sideX, double sideZ, double backX, double backZ,
+                                     DustParticleOptions dust, boolean smooth) {
+        for (int segment = 0; segment < points.length - 1; segment++) {
+            double[] p1 = points[segment];
+            double[] p2 = points[segment + 1];
+            double[] p0 = points[Math.max(0, segment - 1)];
+            double[] p3 = points[Math.min(points.length - 1, segment + 2)];
+            double distance = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) * scale;
+            int samples = Math.max(2, (int) Math.ceil(distance * 1.6D));
+            for (int step = 0; step <= samples; step++) {
+                double t = step / (double) samples;
+                double x;
+                double y;
+                if (smooth) {
+                    double t2 = t * t;
+                    double t3 = t2 * t;
+                    x = 0.5D * ((2.0D * p1[0])
+                            + (-p0[0] + p2[0]) * t
+                            + (2.0D*p0[0] - 5.0D*p1[0] + 4.0D*p2[0] - p3[0]) * t2
+                            + (-p0[0] + 3.0D*p1[0] - 3.0D*p2[0] + p3[0]) * t3);
+                    y = 0.5D * ((2.0D * p1[1])
+                            + (-p0[1] + p2[1]) * t
+                            + (2.0D*p0[1] - 5.0D*p1[1] + 4.0D*p2[1] - p3[1]) * t2
+                            + (-p0[1] + 3.0D*p1[1] - 3.0D*p2[1] + p3[1]) * t3);
+                } else {
+                    x = p1[0] + (p2[0] - p1[0]) * t;
+                    y = p1[1] + (p2[1] - p1[1]) * t;
+                }
+                double worldX = boss.getX() + sideX * (x * side * scale) + backX * 0.18D;
+                double worldZ = boss.getZ() + sideZ * (x * side * scale) + backZ * 0.18D;
+                double worldY = centerY + y * scale;
+                level.sendParticles(dust, worldX, worldY, worldZ,
+                        1, 0.004D, 0.004D, 0.004D, 0.0D);
             }
         }
     }
 
-    private static void drawAdditionalWingLayer(ServerLevel level, LivingEntity boss, int layer) {
-        double yaw = Math.toRadians(readBodyYaw(boss));
-        double sideX = Math.cos(yaw);
-        double sideZ = Math.sin(yaw);
-        double backX = Math.sin(yaw);
-        double backZ = -Math.cos(yaw);
-
-        // Two exact-style copies sit below the untouched original, progressively flatter and shorter.
-        double baseY = boss.getY() + boss.getBbHeight() * 0.68D - 0.55D * layer;
-        double verticalRise = layer == 1 ? 2.00D : 1.55D;
-        double spanLength = layer == 1 ? 4.30D : 3.95D;
-        double flap = Math.sin(boss.tickCount * 0.14D) * 0.07D;
-
-        for (int wingSide : new int[]{-1, 1}) {
-            double rootX = boss.getX() + sideX * wingSide * 0.42D + backX * 0.20D;
-            double rootZ = boss.getZ() + sideZ * wingSide * 0.42D + backZ * 0.20D;
-
-            for (int step = 0; step <= 8; step++) {
-                double progress = step / 8.0D;
-                double span = 0.55D + progress * spanLength;
-                double sweep = 0.12D + progress * 0.80D;
-                double angle = flap * wingSide * progress * 0.04D;
-                double outwardX = sideX * wingSide * Math.cos(angle) + backX * Math.sin(angle);
-                double outwardZ = sideZ * wingSide * Math.cos(angle) + backZ * Math.sin(angle);
-                double depthX = backX * Math.cos(angle) - sideX * wingSide * Math.sin(angle);
-                double depthZ = backZ * Math.cos(angle) - sideZ * wingSide * Math.sin(angle);
-                double centerX = rootX + outwardX * span + depthX * sweep;
-                double centerZ = rootZ + outwardZ * span + depthZ * sweep;
-                double centerY = baseY + 0.10D + verticalRise * Math.pow(progress, 2.1D)
-                        + flap * progress;
-                double featherWidth = 0.22D + Math.sin(progress * Math.PI) * 0.95D;
-
-                level.sendParticles(WING_DUST,
-                        centerX + depthX * featherWidth * 0.34D,
-                        centerY + featherWidth * 0.22D,
-                        centerZ + depthZ * featherWidth * 0.34D,
-                        1, 0.006D, 0.008D, 0.006D, 0.0D);
-                level.sendParticles(WING_DUST,
-                        centerX - depthX * featherWidth * 0.34D,
-                        centerY - featherWidth * 0.22D,
-                        centerZ - depthZ * featherWidth * 0.34D,
-                        1, 0.006D, 0.008D, 0.006D, 0.0D);
-            }
-
-            for (int feather = 0; feather < 3; feather++) {
-                double progress = 0.22D + feather * 0.23D;
-                double span = 0.55D + progress * spanLength;
-                double sweep = 0.12D + progress * 0.80D;
-                double x = rootX + sideX * wingSide * span + backX * sweep;
-                double z = rootZ + sideZ * wingSide * span + backZ * sweep;
-                double y = baseY + 0.10D + verticalRise * Math.pow(progress, 2.1D) + flap * progress;
-                double featherX = x + backX * 0.52D - sideX * wingSide * 0.28D;
-                double featherZ = z + backZ * 0.52D - sideZ * wingSide * 0.28D;
-                level.sendParticles(WING_DUST, featherX, y - 0.12D, featherZ,
-                        1, 0.006D, 0.008D, 0.006D, 0.0D);
-            }
+    @SubscribeEvent
+    public static void onIgnisAerialStrikeJoin(EntityJoinLevelEvent event) {
+        Entity entity = event.getEntity();
+        if (!(entity.level() instanceof ServerLevel)
+                || !entity.getClass().getSimpleName().equals("Flame_Strike_Entity")) {
+            return;
+        }
+        Object owner = invoke(entity, "getOwner");
+        if (owner instanceof LivingEntity ignis && isEnhancedIgnis(ignis)
+                && readAnimationName(ignis).startsWith("REINFORCED_SMASH_IN_AIR")
+                && (readIntMethod(ignis, "getAnimationTick", 0) < 53 || !ignis.onGround())) {
+            // Discard the native airborne warning circles; the spaced custom pattern
+            // is emitted by the landing detector in tick().
+            entity.discard();
         }
     }
 
@@ -469,6 +451,7 @@ public final class IgnisEnhancement {
         if (isEnhancedIgnis(entity)) {
             LAST_HIT_FRAME.remove(entity.getUUID());
             ACTIVE_WAVES.remove(entity.getUUID());
+            AIR_SMASH_WAS_AIRBORNE.remove(entity.getUUID());
             applyPhaseThreeSpeed(entity, false);
         }
     }

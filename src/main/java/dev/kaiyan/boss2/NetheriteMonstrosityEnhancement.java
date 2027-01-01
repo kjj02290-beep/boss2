@@ -92,7 +92,7 @@ public final class NetheriteMonstrosityEnhancement {
         }
 
         // State 9's native CircleFlameJet creates the old circular/spiral eruption.
-        // Replace those entities with eight straight ground lanes reaching 20 blocks.
+        // Replace those entities with eight straight ground lanes reaching 10 blocks.
         if (state == 9 && attackTick == 9) {
             createPersistentCrater(level, boss);
             beginEightDirectionFlames(boss, gameTime);
@@ -290,9 +290,15 @@ public final class NetheriteMonstrosityEnhancement {
             return;
         }
 
-        // Add a new pair of side rows every 0.3 seconds while the charge is active.
-        // Each captured row continues spawning after the boss finishes charging.
-        if (charging && gameTime >= sequence.nextWaveAt) {
+        // Stop immediately when the charge animation ends; do not let queued rows
+        // continue creating flame pillars after the boss has finished charging.
+        if (!charging) {
+            CHARGE_JET_SEQUENCES.remove(id);
+            return;
+        }
+
+        // Add a single flame pillar on each side every 0.3 seconds while charging.
+        if (gameTime >= sequence.nextWaveAt) {
             double bodyYaw = Math.toRadians(readBodyYaw(boss));
             sequence.waves.add(new ChargeJetWave(
                     boss.getX(), boss.getZ(),
@@ -310,20 +316,12 @@ public final class NetheriteMonstrosityEnhancement {
             }
 
             int distance = wave.nextDistance;
-            double[][] plusOffsets = {
-                    {0.0D, 0.0D}, {0.0D, -1.0D}, {0.0D, 1.0D},
-                    {-1.0D, 0.0D}, {1.0D, 0.0D}
-            };
             for (int side : new int[]{-1, 1}) {
-                double centerX = wave.originX + wave.sideX * distance * side;
-                double centerZ = wave.originZ + wave.sideZ * distance * side;
-                for (double[] offset : plusOffsets) {
-                    double x = centerX + offset[0];
-                    double z = centerZ + offset[1];
-                    double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
-                    spawnFlameJet(level, boss, x, groundY, z,
-                            wave.forwardYaw, wave.damage, gameTime);
-                }
+                double x = wave.originX + wave.sideX * distance * side;
+                double z = wave.originZ + wave.sideZ * distance * side;
+                double groundY = groundHeight(level, x, z, boss.getY() + 2.0D);
+                spawnFlameJet(level, boss, x, groundY, z,
+                        wave.forwardYaw, wave.damage, gameTime);
             }
 
             wave.nextDistance++;
@@ -419,7 +417,7 @@ public final class NetheriteMonstrosityEnhancement {
             return;
         }
 
-        double radius = Math.min(20.0D, (gameTime - wave.startedAt) * 1.0D);
+        double radius = Math.min(10.0D, (gameTime - wave.startedAt) * 1.0D);
         if (radius > 0.0D) {
             int points = Math.max(16, (int) (radius * 10.0D));
             for (int i = 0; i < points; i++) {
@@ -443,13 +441,13 @@ public final class NetheriteMonstrosityEnhancement {
             double dx = player.getX() - wave.x;
             double dz = player.getZ() - wave.z;
             double distance = Math.sqrt(dx * dx + dz * dz);
-            if (distance <= radius + 0.75D && distance <= 20.0D) {
+            if (distance <= radius + 0.75D && distance <= 10.0D) {
                 player.setSecondsOnFire(10);
                 wave.ignited.add(player.getUUID());
             }
         }
 
-        if (radius >= 20.0D) {
+        if (radius >= 10.0D) {
             RADIAL_FIRE_WAVES.remove(boss.getUUID());
         }
     }
@@ -491,7 +489,7 @@ public final class NetheriteMonstrosityEnhancement {
 
         sequence.nextDistance++;
         sequence.nextSpawnAt = gameTime + 4L; // 0.2 seconds, near to far
-        if (sequence.nextDistance > 39) {
+        if (sequence.nextDistance > 9) {
             EIGHT_DIRECTION_SEQUENCES.remove(boss.getUUID());
         }
     }
