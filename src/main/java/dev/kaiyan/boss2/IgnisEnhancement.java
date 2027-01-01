@@ -43,9 +43,9 @@ public final class IgnisEnhancement {
     private static final DustParticleOptions SLASH_DUST =
             new DustParticleOptions(new Vector3f(1.0F, 0.08F, 0.025F), 1.8F);
     private static final DustParticleOptions BLUE_SLASH_DUST =
-            new DustParticleOptions(new Vector3f(0.12F, 0.55F, 1.0F), 1.8F);
+            new DustParticleOptions(new Vector3f(0.38F, 0.78F, 1.0F), 2.0F);
     private static final DustParticleOptions WING_DUST =
-            new DustParticleOptions(new Vector3f(0.12F, 0.55F, 1.0F), 1.8F);
+            new DustParticleOptions(new Vector3f(0.38F, 0.78F, 1.0F), 2.0F);
 
     private static final Map<String, int[]> HIT_FRAMES = Map.ofEntries(
             Map.entry("SWING_ATTACK", new int[]{24}),
@@ -117,6 +117,8 @@ public final class IgnisEnhancement {
 
         if (phase >= 2 && boss.tickCount % 3 == 0) {
             drawPhaseThreeWings(level, boss);
+            drawAdditionalWingLayer(level, boss, 1);
+            drawAdditionalWingLayer(level, boss, 2);
         }
 
         int[] hitFrames = HIT_FRAMES.get(animation);
@@ -394,6 +396,65 @@ public final class IgnisEnhancement {
                 double x = rootX + sideX * wingSide * span + backX * sweep;
                 double z = rootZ + sideZ * wingSide * span + backZ * sweep;
                 double y = baseY + 0.10D + 2.55D * Math.pow(progress, 2.1D) + flap * progress;
+                double featherX = x + backX * 0.52D - sideX * wingSide * 0.28D;
+                double featherZ = z + backZ * 0.52D - sideZ * wingSide * 0.28D;
+                level.sendParticles(WING_DUST, featherX, y - 0.12D, featherZ,
+                        1, 0.006D, 0.008D, 0.006D, 0.0D);
+            }
+        }
+    }
+
+    private static void drawAdditionalWingLayer(ServerLevel level, LivingEntity boss, int layer) {
+        double yaw = Math.toRadians(readBodyYaw(boss));
+        double sideX = Math.cos(yaw);
+        double sideZ = Math.sin(yaw);
+        double backX = Math.sin(yaw);
+        double backZ = -Math.cos(yaw);
+
+        // Two exact-style copies sit below the untouched original, progressively flatter and shorter.
+        double baseY = boss.getY() + boss.getBbHeight() * 0.68D - 0.55D * layer;
+        double verticalRise = layer == 1 ? 2.00D : 1.55D;
+        double spanLength = layer == 1 ? 4.30D : 3.95D;
+        double flap = Math.sin(boss.tickCount * 0.14D) * 0.07D;
+
+        for (int wingSide : new int[]{-1, 1}) {
+            double rootX = boss.getX() + sideX * wingSide * 0.42D + backX * 0.20D;
+            double rootZ = boss.getZ() + sideZ * wingSide * 0.42D + backZ * 0.20D;
+
+            for (int step = 0; step <= 8; step++) {
+                double progress = step / 8.0D;
+                double span = 0.55D + progress * spanLength;
+                double sweep = 0.12D + progress * 0.80D;
+                double angle = flap * wingSide * progress * 0.04D;
+                double outwardX = sideX * wingSide * Math.cos(angle) + backX * Math.sin(angle);
+                double outwardZ = sideZ * wingSide * Math.cos(angle) + backZ * Math.sin(angle);
+                double depthX = backX * Math.cos(angle) - sideX * wingSide * Math.sin(angle);
+                double depthZ = backZ * Math.cos(angle) - sideZ * wingSide * Math.sin(angle);
+                double centerX = rootX + outwardX * span + depthX * sweep;
+                double centerZ = rootZ + outwardZ * span + depthZ * sweep;
+                double centerY = baseY + 0.10D + verticalRise * Math.pow(progress, 2.1D)
+                        + flap * progress;
+                double featherWidth = 0.22D + Math.sin(progress * Math.PI) * 0.95D;
+
+                level.sendParticles(WING_DUST,
+                        centerX + depthX * featherWidth * 0.34D,
+                        centerY + featherWidth * 0.22D,
+                        centerZ + depthZ * featherWidth * 0.34D,
+                        1, 0.006D, 0.008D, 0.006D, 0.0D);
+                level.sendParticles(WING_DUST,
+                        centerX - depthX * featherWidth * 0.34D,
+                        centerY - featherWidth * 0.22D,
+                        centerZ - depthZ * featherWidth * 0.34D,
+                        1, 0.006D, 0.008D, 0.006D, 0.0D);
+            }
+
+            for (int feather = 0; feather < 3; feather++) {
+                double progress = 0.22D + feather * 0.23D;
+                double span = 0.55D + progress * spanLength;
+                double sweep = 0.12D + progress * 0.80D;
+                double x = rootX + sideX * wingSide * span + backX * sweep;
+                double z = rootZ + sideZ * wingSide * span + backZ * sweep;
+                double y = baseY + 0.10D + verticalRise * Math.pow(progress, 2.1D) + flap * progress;
                 double featherX = x + backX * 0.52D - sideX * wingSide * 0.28D;
                 double featherZ = z + backZ * 0.52D - sideZ * wingSide * 0.28D;
                 level.sendParticles(WING_DUST, featherX, y - 0.12D, featherZ,
