@@ -92,7 +92,7 @@ public final class NetheriteMonstrosityEnhancement {
         }
 
         // State 9's native CircleFlameJet creates the old circular/spiral eruption.
-        // Replace those entities with eight straight ground lanes reaching 20 blocks.
+        // Replace those entities with eight straight ground lanes reaching 10 blocks.
         if (state == 9 && attackTick == 9) {
             createPersistentCrater(level, boss);
             beginEightDirectionFlames(boss, gameTime);
@@ -489,7 +489,7 @@ public final class NetheriteMonstrosityEnhancement {
 
         sequence.nextDistance++;
         sequence.nextSpawnAt = gameTime + 4L; // 0.2 seconds, near to far
-        if (sequence.nextDistance > 39) {
+        if (sequence.nextDistance > 9) {
             EIGHT_DIRECTION_SEQUENCES.remove(boss.getUUID());
         }
     }
