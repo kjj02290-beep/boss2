@@ -376,16 +376,17 @@ public final class IgnisEnhancement {
     }
 
     private static void drawIgnisWingSkeleton(ServerLevel level, LivingEntity boss, int phase) {
-        double scale = boss.getBbWidth() / 12.0D;
-        double centerY = boss.getY() + boss.getBbHeight() * 0.55D;
+        // Slightly reduce the wing span and lift the root to shoulder height.
+        double scale = boss.getBbWidth() / 12.0D * 0.90D;
+        double centerY = boss.getY() + boss.getBbHeight() * 0.75D;
         double yaw = Math.toRadians(readBodyYaw(boss));
         double sideX = Math.cos(yaw);
         double sideZ = Math.sin(yaw);
         double backX = Math.sin(yaw);
         double backZ = -Math.cos(yaw);
-        double[][] upper = {{6,-5},{21,1},{27,8},{30,18},{29,23}};
-        double[][] middle = {{6,-6},{17,-6},{30,-1}};
-        double[][] lower = {{6,-6},{16,-12},{28,-14}};
+        double[][] upper = {{6,0},{21,6},{27,13},{30,23},{29,28}};
+        double[][] middle = {{6,-1},{17,-1},{30,4}};
+        double[][] lower = {{6,-1},{16,-7},{28,-9}};
         DustParticleOptions dust = phaseDust(phase);
 
         for (int side : new int[]{-1, 1}) {
