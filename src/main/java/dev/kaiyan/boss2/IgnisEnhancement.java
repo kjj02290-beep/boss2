@@ -164,6 +164,12 @@ public final class IgnisEnhancement {
         double maxY = boss.getY() + 8.0D;
         float damage = (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * 2.0D);
 
+        // One circle marks the exact landing point.
+        if (invokeFlameStrike(boss, boss.getX(), boss.getZ(), minY, maxY, 0.0F,
+                30, 0, 0, 5.0F, soul)) {
+            tuneFlameStrikeDamage(level, boss, boss.getX(), boss.getZ(), minY, maxY, damage);
+        }
+
         for (double[] direction : directions) {
             for (int distance : distances) {
                 double x = boss.getX() + direction[0] * distance;
