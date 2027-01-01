@@ -438,7 +438,7 @@ public final class IgnisEnhancement {
         Object owner = invoke(entity, "getOwner");
         if (owner instanceof LivingEntity ignis && isEnhancedIgnis(ignis)
                 && readAnimationName(ignis).startsWith("REINFORCED_SMASH_IN_AIR")
-                && !ignis.onGround()) {
+                && (readIntMethod(ignis, "getAnimationTick", 0) < 53 || !ignis.onGround())) {
             // Discard the native airborne warning circles; the spaced custom pattern
             // is emitted by the landing detector in tick().
             entity.discard();
