@@ -86,6 +86,7 @@ public final class IgnisEnhancement {
 
     private static final Map<UUID, String> LAST_HIT_FRAME = new HashMap<>();
     private static final Map<UUID, List<SlashWave>> ACTIVE_WAVES = new HashMap<>();
+    private static final Map<UUID, List<FlameZone>> ACTIVE_FLAME_ZONES = new HashMap<>();
     private static final Set<UUID> AIR_SMASH_WAS_AIRBORNE = new HashSet<>();
     private static final Set<String> REPORTED_ERRORS = new HashSet<>();
 
@@ -153,6 +154,7 @@ public final class IgnisEnhancement {
         }
 
         processSlashWaves(level, boss);
+        processFlameZones(level, boss);
     }
 
     private static void createFourDirectionalFlameStrikes(ServerLevel level, LivingEntity boss, boolean soul) {
@@ -165,19 +167,17 @@ public final class IgnisEnhancement {
         float damage = (float) (boss.getAttributeValue(Attributes.ATTACK_DAMAGE) * 2.0D);
 
         // One circle marks the exact landing point.
-        if (invokeFlameStrike(boss, boss.getX(), boss.getZ(), minY, maxY, 0.0F,
-                30, 0, 0, 5.0F, soul)) {
-            tuneFlameStrikeDamage(level, boss, boss.getX(), boss.getZ(), minY, maxY, damage);
-        }
+        spawnFlameZone(level, boss, boss.getX(), boss.getZ(), damage);
+        invokeFlameStrike(boss, boss.getX(), boss.getZ(), minY, maxY, 0.0F,
+                30, 0, 0, 5.0F, soul);
 
         for (double[] direction : directions) {
             for (int distance : distances) {
                 double x = boss.getX() + direction[0] * distance;
                 double z = boss.getZ() + direction[1] * distance;
-                if (invokeFlameStrike(boss, x, z, minY, maxY, 0.0F,
-                        30, 0, 0, 5.0F, soul)) {
-                    tuneFlameStrikeDamage(level, boss, x, z, minY, maxY, damage);
-                }
+                spawnFlameZone(level, boss, x, z, damage);
+                invokeFlameStrike(boss, x, z, minY, maxY, 0.0F,
+                        30, 0, 0, 5.0F, soul);
             }
         }
     }
@@ -206,6 +206,44 @@ public final class IgnisEnhancement {
         return false;
     }
 
+    private static void spawnFlameZone(ServerLevel level, LivingEntity boss,
+                                        double x, double z, float damage) {
+        ACTIVE_FLAME_ZONES.computeIfAbsent(boss.getUUID(), ignored -> new ArrayList<>())
+                .add(new FlameZone(x, boss.getY(), z, damage));
+    }
+
+    private static void processFlameZones(ServerLevel level, LivingEntity boss) {
+        List<FlameZone> zones = ACTIVE_FLAME_ZONES.get(boss.getUUID());
+        if (zones == null || zones.isEmpty()) {
+            return;
+        }
+
+        Iterator<FlameZone> iterator = zones.iterator();
+        while (iterator.hasNext()) {
+            FlameZone zone = iterator.next();
+            zone.age++;
+            if (zone.age % 6 == 0) {
+                AABB area = new AABB(zone.x - 2.0D, zone.y - 1.0D, zone.z - 2.0D,
+                        zone.x + 2.0D, zone.y + 3.0D, zone.z + 2.0D);
+                for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area)) {
+                    double dx = target.getX() - zone.x;
+                    double dz = target.getZ() - zone.z;
+                    if (target == boss || !target.isAlive() || boss.isAlliedTo(target)
+                            || dx * dx + dz * dz > 4.0D) {
+                        continue;
+                    }
+                    target.hurt(boss.damageSources().mobAttack(boss), zone.damage);
+                }
+            }
+            if (zone.age >= 30) {
+                iterator.remove();
+            }
+        }
+        if (zones.isEmpty()) {
+            ACTIVE_FLAME_ZONES.remove(boss.getUUID());
+        }
+    }
+
     private static void tuneFlameStrikeDamage(ServerLevel level, LivingEntity boss,
                                               double x, double z, double minY, double maxY,
                                               float damage) {
@@ -217,7 +255,7 @@ public final class IgnisEnhancement {
                     || entity.distanceToSqr(x, entity.getY(), z) > 1.0D) {
                 continue;
             }
-            invokeWithArgs(entity, "setDamage", damage);
+            invokeWithArgs(entity, "setDamage", 0.0F);
             invokeWithArgs(entity, "setHpDamage", 0.0F);
         }
     }
@@ -461,6 +499,7 @@ public final class IgnisEnhancement {
         if (isEnhancedIgnis(entity)) {
             LAST_HIT_FRAME.remove(entity.getUUID());
             ACTIVE_WAVES.remove(entity.getUUID());
+            ACTIVE_FLAME_ZONES.remove(entity.getUUID());
             AIR_SMASH_WAS_AIRBORNE.remove(entity.getUUID());
             applyPhaseThreeSpeed(entity, false);
         }
@@ -538,6 +577,21 @@ public final class IgnisEnhancement {
     private static void reportOnce(String key, Throwable throwable) {
         if (REPORTED_ERRORS.add(key)) {
             LOGGER.error("[Ignis Enhancement] " + key, throwable);
+        }
+    }
+
+    private static final class FlameZone {
+        private final double x;
+        private final double y;
+        private final double z;
+        private final float damage;
+        private int age;
+
+        private FlameZone(double x, double y, double z, float damage) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.damage = damage;
         }
     }
 
